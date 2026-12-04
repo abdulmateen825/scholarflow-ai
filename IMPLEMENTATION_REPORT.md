@@ -1,172 +1,129 @@
-# ScholarFlow AI — Version 1 Implementation Report
+# ScholarFlow AI — Implementation Report
 
-## A. Project overview
+## 1. Project summary
 
-ScholarFlow AI has a modular FastAPI backend and a responsive React/Vite dashboard. It supports assignments, saved memories, PDF/DOCX storage and text extraction, configurable AI analysis and web research providers, and an integration boundary for Google’s official Classroom and Drive remote MCP services. Assignment and memory records are stored in `data/scholarflow.sqlite3`; uploaded files are stored under `uploads/`. These local stores are intended for a single-user development instance. Existing `data/assignments.json` records are imported once when the SQLite database is initialized.
+ScholarFlow AI is a student assignment workspace. The current implementation pairs a React and TypeScript single-page dashboard with a FastAPI backend. Its core local workflow lets a user create and review assignments, record course and due-date details, and attach PDF or DOCX instructions for text extraction. Optional AI analysis, web research, and Google Workspace MCP connectivity are exposed through backend integrations.
 
-## B. Implemented features
+This report describes the code present in the project. It does not claim that external provider credentials are configured or that external services have been authenticated.
 
-- FastAPI application setup, `/api/v1` router, local frontend CORS, structured HTTP errors, logging, health and API info.
-- Assignment creation, listing, details, due date/course/description, local status, and SQLite persistence.
-- Saved memory creation, listing, and deletion with input validation.
-- Feature-specific API routers, service and repository layers, and OpenAI/Tavily provider adapters.
-- PDF/DOCX uploads, extension allowlist, per-file 15 MB cap, generated storage names, extraction via PyMuPDF/python-docx, and clear extraction failures.
-- Assignment analysis via OpenAI when configured; otherwise a clear setup response.
-- Web search service interface via Tavily when configured; otherwise a clear setup response.
-- Google Classroom and Drive Streamable HTTP MCP endpoint configuration, auth header support, availability check, tool discovery and tool invocation methods.
-- Dashboard overview, assignment list/details/create, integration status, loading/error/empty states, responsive styling, and API-backed forms.
-- Environment examples and ignore rules for local secrets, environments, uploaded files, and generated output.
+## 2. Implemented functionality
 
-## C. Files created and modified
+### Assignment management
 
-- `backend/app/main.py`: FastAPI app, middleware, exception handlers and root/health routes.
-- `backend/app/core/config.py`, `errors.py`: settings and centralized error responses.
-- `backend/app/api/router.py` and `backend/app/api/routes/`: versioned API composition and feature-specific route handlers.
-- `backend/app/schemas/assignment.py`: assignment and analysis validation models.
-- `backend/app/services/`: business logic and document extraction.
-- `backend/app/repositories/`, `backend/app/db/`: SQLite repositories and database schema initialization.
-- `backend/app/integrations/ai/`: OpenAI and Tavily adapters.
-- `backend/app/integrations/google_mcp.py`: Google MCP remote HTTP client, status/tool discovery/call.
-- `backend/requirements.txt`: backend dependency manifest.
-- `backend/mcp.example.json`: endpoint/transport/auth reference for the remote services.
-- `.env.example`, `frontend/.env.example`, `.gitignore`: configuration and local artifact exclusions.
-- `frontend/src/App.tsx`, `App.css`, `index.css`: functional dashboard and visual system.
-- `frontend/vite.config.ts`: API development proxy configuration.
+- Create assignments with a required title and optional course, due date, and instructions.
+- List assignments and retrieve an individual assignment.
+- Store assignment fields, status, attachment names, and extracted document text in SQLite.
+- Import legacy records from `data/assignments.json` on database initialization when the SQLite assignments table is empty.
+- The default status for newly created assignments is `Not started`.
 
-The existing `backend/.env` was inspected. Its app name was aligned to ScholarFlow AI; other credential/configuration values were preserved. The existing frontend package manifest was retained; it already includes React, TypeScript, Vite, and Tailwind CSS. The app uses the browser `fetch` API, so no Axios dependency was needed.
+### Document attachments
 
-## D. Technology stack
+- Upload one or more PDF or DOCX files for an assignment.
+- Enforce an extension allowlist, reject empty files, and apply the configured per-file size limit (15 MB by default).
+- Store files under a generated name in the configured upload directory, grouped by assignment ID.
+- Extract text using PyMuPDF for PDF and python-docx for DOCX; append extracted text to the assignment record for later analysis.
 
-- Frontend: React 19, TypeScript, Vite, Tailwind CSS 4 (with custom responsive CSS).
-- Backend: Python, FastAPI, Pydantic Settings, Uvicorn, HTTPX.
-- AI: OpenAI Python client, configured through `OPENAI_API_KEY` and `OPENAI_MODEL`.
-- Research: Tavily Python client, configured through `TAVILY_API_KEY`.
-- Documents: PyMuPDF for PDF; python-docx for DOCX.
-- Google integration: Google Workspace remote MCP servers over Streamable HTTP; OAuth 2.0 user delegated auth is required by Google.
+### AI analysis and research services
 
-## E. Google MCP integration
+- Assignment analysis combines the assignment title, description, and extracted attachment text, then calls Groq when `GROQ_API_KEY` is set.
+- Assignment drafting is available through the assignment API and the detail view, with structured outline/draft output and a copy action.
+- Analysis is requested as structured JSON containing a summary and requirement list. Without credentials, the API returns a clear unconfigured response.
+- Topic search calls Tavily when `TAVILY_API_KEY` is set and requests up to five basic-search results. Without credentials, the API returns a clear unconfigured response.
+- Provider failures are returned as user-facing status messages rather than exposing provider exceptions.
 
-### Selected servers
+### Saved memories API
 
-The project targets the official Google Workspace remote MCP services, rather than a third-party repository or an invented package:
+- Create, list, and delete categorized memory records through the API.
+- Validate and trim memory content and category fields.
+- Persist memory records in SQLite.
+- Memory functionality is available in the backend API; it is not currently exposed as a dashboard page.
 
-- [Google Classroom MCP server](https://classroommcp.googleapis.com/mcp/v1), official [tool reference](https://developers.google.com/workspace/classroom/reference/mcp).
-- [Google Drive MCP server](https://drivemcp.googleapis.com/mcp/v1), official [tool reference](https://developers.google.com/workspace/drive/api/reference/mcp).
-- Google’s official configuration guide: [Configure the Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers).
+### Google Workspace MCP integration boundary
 
-Google documents Classroom tools such as `list_courses`, `list_course_work_summaries`, `get_course_work`, and `list_course_work_submissions`. Drive tools include `search_files`, `read_file_content`, `download_file_content`, `list_recent_files`, `get_file_metadata`, and file creation/copy operations. These names/capabilities are from current official tool references; the project has **not** authenticated to the live endpoints or executed those tools. The status API will report a live check only when it receives a successful MCP response.
+- Configure the official Google Classroom and Drive MCP endpoint URLs.
+- Provide backend methods to check endpoint availability, discover tools, and invoke a discovered tool.
+- Support a bearer access token setting as a development configuration hook.
+- Report configured/available states through the integrations API and dashboard.
 
-### Setup
+The project includes OAuth login/callback/status/disconnect routes, SQLite token persistence, access-token refresh, MCP initialization/tool discovery/call support, Classroom sync, Drive search, and assignment attachment endpoints. Live authenticated Google behavior still requires credentials, Google project setup, preview eligibility, and runtime verification.
 
-1. Enroll the Google account/project in the [Google Workspace Developer Preview Program](https://developers.google.com/workspace/guides/configure-mcp-servers).
-2. In Google Cloud, enable Classroom API and Classroom MCP API (`classroom.googleapis.com`, `classroommcp.googleapis.com`) and Drive API and Drive MCP API (`drive.googleapis.com`, `drivemcp.googleapis.com`).
-3. Configure the OAuth consent screen and a user delegated Web OAuth client. Google requires selecting **Use this client for an AI-powered agent** for clients calling Workspace MCP. Request only appropriate scopes: Classroom course read (`classroom.courses.readonly`) plus the exact course-work scopes required by enabled tools (`classroom.coursework.students` as applicable); Drive read (`drive.readonly`). Google’s MCP preview may require additional product-specific scopes and approval. Keep these scopes as narrow as the product allows.
-4. Set the endpoints in `backend/.env` (defaults are already the official URLs). Configure the OAuth client through a compatible MCP host/client that performs Google’s authorization-code flow and offline refresh, then configure an access token for backend service use if your deployment supports securely refreshing it. Do not use a static bearer token in production: the current backend setting is a development hook, and the backend does not yet implement encrypted per-user refresh-token storage or an OAuth callback flow.
-5. Start the backend and check `GET /api/v1/integrations/`. `backend/mcp.example.json` records the server URLs and Streamable HTTP transport.
+### Dashboard
 
-The official services are hosted by Google; there is no `npm install` or local MCP server process to start. Google’s docs describe the services as Developer Preview and require preview eligibility, project/API/MCP service enablement, OAuth consent configuration, and account permissions. Classroom access can also be constrained by course role, API scopes and test class setup. The practical fallback is the [Google Classroom REST API](https://developers.google.com/workspace/classroom), using OAuth 2.0 and the official Google API Python client; that direct API synchronization is not implemented in this version. No live Google authentication was possible in this environment, and the implementation does not claim it is connected.
+- Overview page with assignment counts, upcoming due-date count, completed count, and Classroom connection status.
+- Assignment list with course, due date, status, and attachment count.
+- Assignment detail view with description and attachment names.
+- Assignment creation form with optional PDF/DOCX selection.
+- Integrations page with service availability messages.
+- Loading, empty, and error states, plus responsive styling.
 
-## F. API documentation
+The dashboard includes analysis and drafting actions, Google account controls, Classroom sync, Drive search/attachment, assignment status selection, and deletion. Research and memories remain API-only.
 
-All examples use `http://localhost:8000`.
+## 3. API surface
 
-| Method and path | Purpose |
-|---|---|
-| `GET /` | Application status and docs URL. |
-| `GET /health` | Health check. |
-| `GET /api/v1/` | API name/version. |
-| `GET /api/v1/integrations/` | Google MCP status and OpenAI/Tavily configuration flags. |
-| `GET /api/v1/classroom/status` | Classroom remote MCP availability. |
-| `GET /api/v1/assignments/` | List local assignments. |
-| `POST /api/v1/assignments/` | Create an assignment. |
-| `GET /api/v1/assignments/{assignment_id}` | Read assignment details. |
-| `POST /api/v1/assignments/{assignment_id}/upload` | Upload one or more PDF/DOCX files (multipart `files`). |
-| `POST /api/v1/assignments/analyze` | Analyze assignment text using configured OpenAI credentials. |
-| `POST /api/v1/research/search` | Search topic using configured Tavily credentials. |
+The versioned API is mounted at `/api/v1`.
 
-Example create request:
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/` | Application status and docs path |
+| `GET` | `/health` | Health response |
+| `GET` | `/api/v1/` | API name and version |
+| `GET` | `/api/v1/assignments/` | List assignments |
+| `POST` | `/api/v1/assignments/` | Create an assignment |
+| `GET` | `/api/v1/assignments/{assignment_id}` | Get assignment details |
+| `POST` | `/api/v1/assignments/{assignment_id}/upload` | Upload PDF/DOCX files |
+| `POST` | `/api/v1/assignments/analyze` | Analyze a saved assignment |
+| `GET` | `/api/v1/memories/` | List memories |
+| `POST` | `/api/v1/memories/` | Create a memory |
+| `DELETE` | `/api/v1/memories/{memory_id}` | Delete a memory |
+| `POST` | `/api/v1/research/search` | Search a topic with Tavily |
+| `GET` | `/api/v1/integrations/` | Integration status and provider configuration flags |
+| `GET` | `/api/v1/classroom/status` | Google Classroom MCP status |
 
-```json
-{"title":"Ethics of AI","description":"Discuss two ethical frameworks.","course":"Philosophy","due_date":"2026-12-15"}
-```
+Interactive API documentation is provided by FastAPI at `/docs` when the backend is running.
 
-Example response (IDs/timestamps vary):
+## 4. Architecture and technology
 
-```json
-{"id":"<id>","title":"Ethics of AI","description":"Discuss two ethical frameworks.","course":"Philosophy","due_date":"2026-12-15","status":"Not started","created_at":"<UTC timestamp>","attachment_names":[],"extracted_text":""}
-```
+- **Frontend:** React 19, TypeScript, Vite, and custom CSS.
+- **Backend:** Python, FastAPI, Pydantic Settings, and Uvicorn.
+- **Persistence:** SQLite with repository modules for assignments and memories.
+- **Document handling:** PyMuPDF and python-docx.
+- **External providers:** OpenAI, Tavily, and an HTTPX-based Google Workspace MCP client.
+- **Structure:** API routes delegate to services; services use repositories and provider adapters.
 
-Example analysis request: `{"assignment_id":"<id>"}`. Without a key, the response has `configured:false`, an empty summary and a configuration message. With a key, it returns a structured summary and requirement list.
+Key implementation areas include `backend/app/api/routes/`, `backend/app/services/`, `backend/app/repositories/`, `backend/app/integrations/`, `backend/app/db/`, and `frontend/src/`.
 
-Example research request: `{"query":"academic perspectives on AI ethics"}`. Without a key, it returns `configured:false`, an empty result list and a configuration message.
+## 5. Configuration and local run
 
-Errors use `{"error":{"message":"..."}}`; validation errors follow FastAPI/Pydantic’s standard validation response.
+Configuration examples are provided in the root `.env.example` and `frontend/.env.example`. Backend settings include provider keys, Google MCP endpoints, upload directory, database path, frontend origin, and upload size limit. Provider keys are optional for the local assignment workflow.
 
-## G. Environment configuration
-
-Copy `.env.example` to `backend/.env`.
-
-- `OPENAI_API_KEY`, `OPENAI_MODEL`: API key from the OpenAI platform and model selection.
-- `TAVILY_API_KEY`: key from Tavily for search.
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: OAuth credentials created in Google Cloud; not yet consumed by a backend OAuth flow in V1.
-- `GOOGLE_REDIRECT_URI`: reserved callback URI for the planned app-owned OAuth flow; must exactly match a registered redirect URI.
-- `GOOGLE_CLASSROOM_MCP_URL`, `GOOGLE_DRIVE_MCP_URL`: official remote endpoint URLs.
-- `GOOGLE_MCP_ACCESS_TOKEN`: optional development bearer token only; do not commit or log. Refresh and secure per-user token storage remain incomplete.
-- `FRONTEND_URL`, `BACKEND_URL`: local app origins/addresses.
-- `MAX_UPLOAD_MB`: per-file upload limit (default 15).
-- `VITE_API_URL` in `frontend/.env`: backend URL; it is public configuration, never a secret.
-
-Google credentials and app verification/preview access are managed in Google Cloud Console / Google Auth Platform. OpenAI and Tavily credentials are obtained from their respective developer dashboards. No secret is needed to run the local assignment workflow.
-
-## H. How to run the application
-
-PowerShell, from the repository root:
+Start the backend from `backend/` after installing `requirements.txt`:
 
 ```powershell
-cd .\backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item ..\.env.example .env
-# Edit .env with any provider credentials you have; assignment features work without them.
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-In a second PowerShell window:
+Start the frontend from `frontend/`:
 
 ```powershell
-cd .\frontend
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`; API docs are at `http://localhost:8000/docs`. Google MCP services are remote, so there is no separate local MCP startup command. Configure OAuth in Google Cloud and an OAuth-capable host/client as described above. The sample endpoint configuration is in `backend/mcp.example.json`.
+The frontend defaults to `http://localhost:8000` for the API and is served by Vite at `http://localhost:5173`.
 
-## I. Testing results
+## 6. Current limitations and follow-up work
 
-- Frontend production build: **passed** (`npm.cmd run build`; TypeScript and Vite completed successfully).
-- Backend imports/dependency smoke check: **passed** for FastAPI, Pydantic Settings, PyMuPDF, python-docx and HTTPX in the existing `backend/venv`.
-- Backend dependency installation (`python -m pip install -r requirements.txt`): **passed** against the existing environment. No separate MCP SDK is used because the remote HTTP client uses HTTPX. No provider keys were supplied.
-- Backend runtime: Uvicorn started successfully; live local requests to `/health` and `/api/v1/` returned HTTP 200.
-- API smoke checks: root, health, API information, assignment create/list/details, DOCX upload/text extraction and PDF upload/text extraction all passed using FastAPI TestClient. Test records/files were removed afterward.
-- Frontend lint (`npm.cmd run lint`): **passed**. Frontend production build (`npm.cmd run build`): **passed**.
-- Google MCP availability check: the API returned HTTP 200 with clear unavailable statuses; outbound connections to the Google endpoints failed in this environment. Google MCP tool names/capabilities were reviewed in the official references; no authenticated live tool invocation was possible.
-- OpenAI/Tavily: no live provider requests because credentials were not supplied.
+- OAuth state is currently held in process memory; use a signed, expiring state store and CSRF protection suitable for multiple workers before production.
+- Google Classroom and Drive MCP calls require suitable Google project setup, preview eligibility, OAuth, scopes, and user access; live authenticated integration remains unverified.
+- Classroom/Drive data is not synchronized into the local assignment store.
+- Groq and Tavily features depend on valid credentials and provider availability; configuration flags alone do not verify successful requests.
+- The app has no user authentication or multi-user data isolation; local records are shared in the configured database.
+- The frontend does not provide memory management, analysis/research workflows, assignment editing/status updates, or assignment deletion.
+- No automated test suite or export-to-PDF/DOCX workflow is present in the listed project files.
 
-## J. Remaining work
+## 7. Verification status
 
-- Implement app-owned Google OAuth authorization-code flow, CSRF/state handling, encrypted per-user token storage, revocation and refresh; bind MCP requests to the signed-in user. `GOOGLE_CLIENT_ID` and secret are currently documented but unused.
-- Finish and exercise full MCP transport/session behavior against an authorized preview project; Google’s official references document tool listing, but no real call was tested here.
-- Add direct Classroom API fallback/sync and store imported course assignments.
-- Add user identity before multi-user deployment; the current local SQLite store is single-user.
-- Add frontend assignment editing/status workflow and display analysis/research in UI.
-- Add automated tests, DOCX/PDF export, richer citation checking and production deployment/security hardening.
-
-## K. Version 2 roadmap
-
-1. Complete secure Google OAuth and sync Classroom courses/assignment instructions/attachments, with REST API fallback.
-2. Add rubric-aware AI analysis into structured requirements and completeness checks.
-3. Add Tavily-based cited research, source deduplication and verifiable reference metadata.
-4. Generate structured outlines and draft sections with citation provenance and user review checkpoints.
-5. Add editing/readability feedback and assignment status tracking.
-6. Export styled DOCX/PDF and save deliverables to user-authorized Drive folders.
+This report was prepared by inspecting the implementation files and configuration manifests. No tests, builds, or live external-provider calls were run while preparing this report. Run those checks separately in the intended development environment before relying on runtime behavior.

@@ -26,6 +26,24 @@ class AssignmentRepository:
                 (json.dumps(names, ensure_ascii=False), extracted_text, identifier))
         return cursor.rowcount > 0
 
+    def set_status(self, identifier: str, status: str) -> bool:
+        with connection() as db:
+            return db.execute("UPDATE assignments SET status=? WHERE id=?", (status, identifier)).rowcount > 0
+
+    def delete(self, identifier: str) -> bool:
+        with connection() as db:
+            return db.execute("DELETE FROM assignments WHERE id=?", (identifier,)).rowcount > 0
+
+    def upsert_classroom(self, item: dict) -> bool:
+        with connection() as db:
+            found = db.execute("SELECT id FROM assignments WHERE external_id=?", (item["external_id"],)).fetchone()
+            if found:
+                db.execute("UPDATE assignments SET title=?,description=?,course=?,due_date=? WHERE external_id=?", (item["title"],item["description"],item["course"],item["due_date"],item["external_id"]))
+                return False
+            db.execute("""INSERT INTO assignments(id,title,description,course,due_date,status,created_at,attachment_names,extracted_text,external_id)
+            VALUES(:id,:title,:description,:course,:due_date,:status,:created_at,'[]','',:external_id)""", item)
+            return True
+
     @staticmethod
     def _deserialize(row) -> dict:
         item = dict(row)
