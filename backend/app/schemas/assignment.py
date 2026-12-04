@@ -54,6 +54,7 @@ class Assignment(AssignmentCreate):
     attachment_names: list[str] = []
     extracted_text: str = ""
     draft_json: AssignmentDraft | None = None
+    humanized_draft_json: AssignmentDraft | None = None
 
 class AnalysisRequest(BaseModel):
     assignment_id: str = Field(min_length=1, max_length=64)

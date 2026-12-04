@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.routes import assignments, analysis, integrations, memories, research, google_auth, workspace_google
+from app.api.routes import assignments, analysis, integrations, memories, research, google_auth, workspace_google, humanizer
 from app.core.config import settings
 
 api = APIRouter()
@@ -10,6 +10,7 @@ api.include_router(research.router, prefix="/research", tags=["research"])
 api.include_router(integrations.router, prefix="/integrations", tags=["integrations"])
 api.include_router(google_auth.router, prefix="/auth/google", tags=["google-auth"])
 api.include_router(workspace_google.router, tags=["google-workspace"])
+api.include_router(humanizer.router, prefix="/humanizer", tags=["humanizer"])
 
 
 @api.get("/classroom/status", tags=["integrations"])

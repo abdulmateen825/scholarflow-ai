@@ -31,6 +31,11 @@ class AssignmentRepository:
             cursor = db.execute("UPDATE assignments SET draft_json=? WHERE id=?", (json.dumps(draft, ensure_ascii=False), identifier))
         return cursor.rowcount > 0
 
+    def save_humanized_draft(self, identifier: str, draft: dict) -> bool:
+        with connection() as db:
+            cursor = db.execute("UPDATE assignments SET humanized_draft_json=? WHERE id=?", (json.dumps(draft, ensure_ascii=False), identifier))
+        return cursor.rowcount > 0
+
     def set_status(self, identifier: str, status: str) -> bool:
         with connection() as db:
             return db.execute("UPDATE assignments SET status=? WHERE id=?", (status, identifier)).rowcount > 0
@@ -54,6 +59,7 @@ class AssignmentRepository:
         item = dict(row)
         item["attachment_names"] = json.loads(item["attachment_names"])
         item["draft_json"] = json.loads(item["draft_json"]) if item.get("draft_json") else None
+        item["humanized_draft_json"] = json.loads(item["humanized_draft_json"]) if item.get("humanized_draft_json") else None
         return item
 
 

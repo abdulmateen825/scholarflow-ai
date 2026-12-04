@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Tone = Literal["natural_student", "concise_academic", "conversational"]
 
@@ -9,6 +9,12 @@ class HumanizeRequest(BaseModel):
     tone: Tone = "natural_student"
     style_sample: str | None = Field(default=None, max_length=1500)
     save_to_assignment: bool = True
+
+    @model_validator(mode="after")
+    def require_text_or_assignment(self):
+        if bool(self.text and self.text.strip()) == bool(self.assignment_id):
+            raise ValueError("Provide exactly one of text or assignment_id")
+        return self
 
 class ParagraphDiagnostic(BaseModel):
     index: int
