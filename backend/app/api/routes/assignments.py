@@ -1,4 +1,4 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException
+from fastapi import APIRouter, File, UploadFile, HTTPException, Response
 from pydantic import BaseModel
 from app.schemas.assignment import Assignment, AssignmentCreate, DraftRequest
 from app.services import assignment_service
@@ -6,8 +6,14 @@ from app.services.analysis_service import draft_assignment
 from app.services.research_service import search_topic
 from app.core.config import settings
 from app.repositories.assignment_repository import assignment_repository
+from app.services.export_service import build_docx, build_pdf
+import re
 
 router = APIRouter()
+
+def _export_filename(title: str, extension: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", title).strip("-")[:70] or "assignment"
+    return f"{stem}.{extension}"
 
 class StatusRequest(BaseModel):
     status: str
@@ -60,3 +66,17 @@ async def assignments_delete(assignment_id: str):
     from app.repositories.assignment_repository import assignment_repository
     if not assignment_repository.delete(assignment_id):
         raise HTTPException(404, "Assignment not found")
+
+@router.get("/{assignment_id}/export/docx")
+async def assignments_export_docx(assignment_id: str):
+    item=assignment_service.get_assignment(assignment_id)
+    if not item.draft_json: raise HTTPException(409, "Generate a structured draft before exporting")
+    data=await build_docx(item.model_dump(mode="json"))
+    return Response(data,media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"docx")}"'})
+
+@router.get("/{assignment_id}/export/pdf")
+async def assignments_export_pdf(assignment_id: str):
+    item=assignment_service.get_assignment(assignment_id)
+    if not item.draft_json: raise HTTPException(409, "Generate a structured draft before exporting")
+    data=await build_pdf(item.model_dump(mode="json"))
+    return Response(data,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"pdf")}"'})

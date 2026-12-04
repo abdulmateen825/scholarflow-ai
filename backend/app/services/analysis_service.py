@@ -19,9 +19,12 @@ async def draft_assignment(text: str, prompt: str = "", sources: list[dict] | No
         caption = section.pop("image_caption", None)
         image_url = await resolve_image(query) if query else ""
         section["image"] = {"query": query or "", "url": image_url, "caption": caption or ""} if query and image_url else None
-    allowed = {str(source.get("url", "")) for source in sources or []}
-    result["references"] = [ref for ref in result.get("references", []) if ref.get("url") in allowed]
-    for index, ref in enumerate(result["references"], 1):
-        ref["id"] = index
+    source_ids = {str(source.get("url", "")): index for index, source in enumerate(sources or [], 1)}
+    references = []
+    for ref in result.get("references", []):
+        source_id = source_ids.get(str(ref.get("url", "")))
+        if source_id:
+            references.append({**ref, "id": source_id})
+    result["references"] = references
     result["sections"] = sections
     return result
