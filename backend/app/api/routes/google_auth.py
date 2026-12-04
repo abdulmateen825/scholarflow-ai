@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import RedirectResponse
 from app.core.config import settings
 from app.repositories.google_token_repository import google_token_repository
+from app.integrations.google_mcp import google_mcp
 
 router = APIRouter()
 _states: dict[str, str] = {}
@@ -34,8 +35,9 @@ async def callback(code: str, state: str):
 
 @router.get("/status")
 async def status():
-    token=google_token_repository.get()
-    return {"connected":bool(token),"scopes":token["scopes"].split() if token else [],"expires_at":token["expires_at"] if token else None}
+    auth = await google_mcp.auth_status()
+    token = google_token_repository.get() if auth["auth_mode"] == "oauth" else None
+    return {**auth,"scopes":token["scopes"].split() if token and token.get("scopes") else [],"expires_at":token.get("expires_at") if token else None}
 
 @router.post("/disconnect")
 async def disconnect():
@@ -44,4 +46,4 @@ async def disconnect():
         async with httpx.AsyncClient(timeout=10) as client:
             await client.post("https://oauth2.googleapis.com/revoke",params={"token":token["refresh_token"] or token["access_token"]})
         google_token_repository.delete()
-    return {"connected":False}
+    return await google_mcp.auth_status()

@@ -18,9 +18,9 @@ class GoogleTokenRepository:
         with connection() as db:
             db.execute("DELETE FROM google_tokens WHERE id=1")
 
-    def update_access(self, access_token: str, expires_at: str):
+    def update_access(self, access_token: str, expires_at: str, refresh_token: str | None = None):
         with connection() as db:
-            db.execute("UPDATE google_tokens SET access_token=?,expires_at=? WHERE id=1", (access_token, expires_at))
+            db.execute("UPDATE google_tokens SET access_token=?,expires_at=?,refresh_token=COALESCE(?,refresh_token) WHERE id=1", (access_token, expires_at, refresh_token))
 
 
 google_token_repository = GoogleTokenRepository()

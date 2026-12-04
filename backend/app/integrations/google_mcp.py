@@ -1,11 +1,20 @@
 import httpx
 import json
+import asyncio
 from datetime import datetime, timezone, timedelta
+from fastapi import HTTPException
 from app.core.config import settings
 from app.repositories.google_token_repository import google_token_repository
 
+class GoogleAuthenticationError(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=401, detail="Google authentication is missing or could not be refreshed. Reconnect your Google account in Integrations.")
+
 class GoogleMCP:
     """Minimal Streamable HTTP MCP client. Google Workspace MCP is a remote preview service."""
+    def __init__(self):
+        self._refresh_lock = asyncio.Lock()
+
     @staticmethod
     def _payload(response: httpx.Response) -> dict:
         if "text/event-stream" in response.headers.get("content-type", ""):
@@ -77,27 +86,91 @@ class GoogleMCP:
         try:
             result = await self.list_tools(url)
             return {"name":name,"configured":True,**result}
+        except GoogleAuthenticationError as exc:
+            return {"name":name,"configured":True,"available":False,"message":exc.detail}
         except httpx.HTTPError:
             return {"name": name, "configured": True, "available": False, "message": "MCP endpoint could not be reached."}
 
     async def status(self) -> list[dict]:
         return await __import__("asyncio").gather(self.check("Google Classroom", settings.google_classroom_mcp_url), self.check("Google Drive", settings.google_drive_mcp_url))
 
-    async def access_token(self) -> str:
+    async def resolve_auth(self) -> tuple[str, str]:
         token = google_token_repository.get()
-        if not token:
-            return settings.google_mcp_access_token
-        expiry = datetime.fromisoformat(token["expires_at"]) if token.get("expires_at") else None
-        if expiry and expiry > datetime.now(timezone.utc) + timedelta(seconds=60):
-            return token["access_token"]
-        if not token.get("refresh_token"):
-            raise httpx.HTTPStatusError("Google authorization expired; reconnect the account", request=httpx.Request("POST", token["token_uri"]), response=httpx.Response(401))
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.post(token["token_uri"], data={"client_id":token["client_id"],"client_secret":settings.google_client_secret,"refresh_token":token["refresh_token"],"grant_type":"refresh_token"})
-            response.raise_for_status()
-        data = response.json()
-        new_expiry = datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in",3600)))
-        google_token_repository.update_access(data["access_token"],new_expiry.isoformat())
-        return data["access_token"]
+        if token:
+            access = (token.get("access_token") or "").strip()
+            expiry_raw = token.get("expires_at")
+            expiry = None
+            invalid_expiry = False
+            if expiry_raw:
+                try:
+                    expiry = datetime.fromisoformat(expiry_raw)
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                except (TypeError, ValueError):
+                    invalid_expiry = True
+            if access and not invalid_expiry and (expiry is None or expiry > datetime.now(timezone.utc) + timedelta(seconds=60)):
+                return access, "oauth"
+            refresh = (token.get("refresh_token") or "").strip()
+            if refresh:
+                async with self._refresh_lock:
+                    # Another concurrent request may already have refreshed this record.
+                    latest = google_token_repository.get() or token
+                    latest_access = (latest.get("access_token") or "").strip()
+                    latest_expiry = None
+                    try:
+                        if latest.get("expires_at"):
+                            latest_expiry = datetime.fromisoformat(latest["expires_at"])
+                            if latest_expiry.tzinfo is None:
+                                latest_expiry = latest_expiry.replace(tzinfo=timezone.utc)
+                    except (TypeError, ValueError):
+                        pass
+                    if latest_access and latest_expiry and latest_expiry > datetime.now(timezone.utc) + timedelta(seconds=60):
+                        return latest_access, "oauth"
+                    try:
+                        return await self._refresh_oauth_token(latest), "oauth"
+                    except GoogleAuthenticationError:
+                        override = (settings.google_mcp_access_token or "").strip()
+                        if override:
+                            return override, "env_token"
+                        raise
+
+        override = (settings.google_mcp_access_token or "").strip()
+        if override:
+            return override, "env_token"
+        raise GoogleAuthenticationError()
+
+    async def _refresh_oauth_token(self, token: dict) -> str:
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.post(
+                    "https://oauth2.googleapis.com/token",
+                    data={
+                        "client_id":token.get("client_id") or settings.google_client_id,
+                        "client_secret":settings.google_client_secret,
+                        "refresh_token":token["refresh_token"],
+                        "grant_type":"refresh_token",
+                    },
+                )
+                response.raise_for_status()
+                data = response.json()
+            access = (data.get("access_token") or "").strip()
+            if not access:
+                raise ValueError("Google token response did not include an access token")
+            expiry = datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 3600)))
+            google_token_repository.update_access(access, expiry.isoformat(), data.get("refresh_token"))
+            return access
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            raise GoogleAuthenticationError() from exc
+
+    async def access_token(self) -> str:
+        access, _ = await self.resolve_auth()
+        return access
+
+    async def auth_status(self) -> dict:
+        try:
+            _, auth_mode = await self.resolve_auth()
+            return {"connected":True,"auth_mode":auth_mode}
+        except GoogleAuthenticationError:
+            return {"connected":False,"auth_mode":"disconnected"}
 
 google_mcp = GoogleMCP()
