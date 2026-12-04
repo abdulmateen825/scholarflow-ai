@@ -16,3 +16,4 @@ generated/**
 data/assignments.json
 data/assignments.tmp
 data/google_tokens*
+data/*.sqlite3
