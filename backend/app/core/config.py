@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     backend_url: str = "http://localhost:8000"
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
+    humanizer_enabled: bool = True
+    humanizer_groq_api_key: str | None = None
+    humanizer_groq_model: str = "llama-3.3-70b-versatile"
     tavily_api_key: str = ""
     unsplash_access_key: str = ""
     google_client_id: str = ""
