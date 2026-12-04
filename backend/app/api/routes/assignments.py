@@ -1,4 +1,4 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException, Response
+from fastapi import APIRouter, File, UploadFile, HTTPException, Response, Query
 from pydantic import BaseModel
 from app.schemas.assignment import Assignment, AssignmentCreate, DraftRequest
 from app.services import assignment_service
@@ -68,15 +68,21 @@ async def assignments_delete(assignment_id: str):
         raise HTTPException(404, "Assignment not found")
 
 @router.get("/{assignment_id}/export/docx")
-async def assignments_export_docx(assignment_id: str):
+async def assignments_export_docx(assignment_id: str, version: str = Query("original", pattern="^(original|polished)$")):
     item=assignment_service.get_assignment(assignment_id)
-    if not item.draft_json: raise HTTPException(409, "Generate a structured draft before exporting")
-    data=await build_docx(item.model_dump(mode="json"))
+    selected_draft = item.humanized_draft_json if version == "polished" else item.draft_json
+    if not selected_draft: raise HTTPException(409, "The selected draft version is not available")
+    payload = item.model_dump(mode="json")
+    payload["draft_json"] = selected_draft
+    data=await build_docx(payload)
     return Response(data,media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"docx")}"'})
 
 @router.get("/{assignment_id}/export/pdf")
-async def assignments_export_pdf(assignment_id: str):
+async def assignments_export_pdf(assignment_id: str, version: str = Query("original", pattern="^(original|polished)$")):
     item=assignment_service.get_assignment(assignment_id)
-    if not item.draft_json: raise HTTPException(409, "Generate a structured draft before exporting")
-    data=await build_pdf(item.model_dump(mode="json"))
+    selected_draft = item.humanized_draft_json if version == "polished" else item.draft_json
+    if not selected_draft: raise HTTPException(409, "The selected draft version is not available")
+    payload = item.model_dump(mode="json")
+    payload["draft_json"] = selected_draft
+    data=await build_pdf(payload)
     return Response(data,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"pdf")}"'})
