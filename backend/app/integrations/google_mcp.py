@@ -53,7 +53,23 @@ class GoogleMCP:
                 result, _, code = await self.request(url,"tools/call",{"name":name,"arguments":arguments})
                 if code in (401,403): return {"error":"Google authentication expired or lacks permissions."}
                 if code >= 400: return {"error":f"Google MCP tool request failed with HTTP {code}."}
-                return result.get("result",result)
+                payload = result.get("result",result)
+                if isinstance(payload, dict):
+                    if payload.get("isError"):
+                        return {"error":"Google MCP tool returned an error."}
+                    structured = payload.get("structuredContent")
+                    if isinstance(structured, (dict, list)):
+                        return structured
+                    content = payload.get("content")
+                    if isinstance(content, list):
+                        texts = [part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text"]
+                        joined = "\n".join(text for text in texts if text)
+                        if joined:
+                            try:
+                                return json.loads(joined)
+                            except json.JSONDecodeError:
+                                return {"text": joined}
+                return payload
         return {"error":f"Tool '{name}' was not available from the authenticated Classroom or Drive MCP server."}
 
     async def check(self, name: str, url: str) -> dict:
