@@ -14,7 +14,7 @@ def initialize_database() -> None:
         CREATE TABLE IF NOT EXISTS assignments (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
             course TEXT NOT NULL DEFAULT '', due_date TEXT, status TEXT NOT NULL DEFAULT 'Not started',
-            created_at TEXT NOT NULL, attachment_names TEXT NOT NULL DEFAULT '[]', extracted_text TEXT NOT NULL DEFAULT '', external_id TEXT UNIQUE
+            created_at TEXT NOT NULL, attachment_names TEXT NOT NULL DEFAULT '[]', extracted_text TEXT NOT NULL DEFAULT '', external_id TEXT UNIQUE, draft_json TEXT
         );
         CREATE TABLE IF NOT EXISTS memories (
             id TEXT PRIMARY KEY, content TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general',
@@ -29,6 +29,8 @@ def initialize_database() -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(assignments)").fetchall()}
         if "external_id" not in columns:
             db.execute("ALTER TABLE assignments ADD COLUMN external_id TEXT")
+        if "draft_json" not in columns:
+            db.execute("ALTER TABLE assignments ADD COLUMN draft_json TEXT")
         db.executescript("""
         CREATE INDEX IF NOT EXISTS idx_memories_updated_at ON memories(updated_at DESC);
         """)

@@ -3,6 +3,9 @@ from pydantic import BaseModel
 from app.schemas.assignment import Assignment, AssignmentCreate, DraftRequest
 from app.services import assignment_service
 from app.services.analysis_service import draft_assignment
+from app.services.research_service import search_topic
+from app.core.config import settings
+from app.repositories.assignment_repository import assignment_repository
 
 router = APIRouter()
 
@@ -29,7 +32,14 @@ async def assignments_get(assignment_id: str):
 async def assignments_draft(assignment_id: str, request: DraftRequest):
     item = assignment_service.get_assignment(assignment_id)
     context = "\n\n".join(filter(None, [item.title, item.course, item.description, item.extracted_text]))
-    return await draft_assignment(context, request.prompt)
+    research = await search_topic(f"{item.title} {request.prompt}".strip()) if settings.tavily_api_key else {"configured":False,"results":[]}
+    sources = (research.get("results", []) or [])[:5]
+    result = await draft_assignment(context, request.prompt, sources)
+    if not result.get("configured") or result.get("message"):
+        return result
+    draft = {key: result.get(key) for key in ("title", "sections", "references")}
+    assignment_repository.save_draft(assignment_id, draft)
+    return {"configured":True,"draft":draft,"message":"" if research.get("configured") else "Live web references are unconfigured; this draft contains no external references."}
 
 
 @router.post("/{assignment_id}/upload", response_model=Assignment)

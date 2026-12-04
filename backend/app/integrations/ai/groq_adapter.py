@@ -27,16 +27,19 @@ class GroqAdapter:
         except Exception:
             return {"configured": True, "summary": "", "requirements": [], "message": "Groq analysis failed. Check the API key, model, and service status."}
 
-    async def draft(self, context: str, prompt: str = "") -> dict:
+    async def draft(self, context: str, prompt: str = "", sources: list[dict] | None = None) -> dict:
         if not self.configured:
-            return {"configured": False, "title": "", "outline": [], "draft": "", "message": "Add GROQ_API_KEY to backend/.env to enable assignment drafting."}
+            return {"configured": False, "title": "", "sections": [], "references": [], "message": "Add GROQ_API_KEY to backend/.env to enable assignment drafting."}
+        sources = sources or []
+        source_text = "\n".join(f"[{index}] {source.get('title','Untitled')} — {source.get('url','')}\n{source.get('content','')}" for index, source in enumerate(sources, 1))
+        source_rule = "Cite supplied sources inline as [1], [2], etc. Populate references only from supplied sources; never invent URLs." if sources else "Live web references are unconfigured. Do not include external URLs or references, and do not fabricate citations."
         try:
             result = await self._complete(
-                "Create an educational assignment draft or solution guide based only on supplied instructions. Do not fabricate citations or facts. Return JSON with title (string), outline (array of strings), and draft (string). Make clear where the student should add their own research or examples.",
-                f"Assignment context:\n{context}\n\nStudent instructions:\n{prompt or 'Create a useful structured draft.'}")
-            return {"configured": True, "title": str(result.get("title", "Draft")), "outline": result.get("outline", []), "draft": str(result.get("draft", "")), "message": ""}
+                "Create a structured academic assignment draft. Return JSON exactly shaped as {title:string,sections:[{heading:string,body:string,chart:{type,title,labels,dataset_label,data}|null,image_query:string|null,image_caption:string|null}],references:[{id,title,url,citation}]}. Chart types are bar,line,pie,doughnut and numeric data must align with labels. Use image_query only when a real illustrative image materially helps. " + source_rule,
+                f"Assignment context:\n{context}\n\nStudent instructions:\n{prompt or 'Create a useful structured draft.'}\n\nApproved sources (number is citation ID):\n{source_text or 'None supplied.'}")
+            return {"configured": True, **result, "message": ""}
         except Exception:
-            return {"configured": True, "title": "", "outline": [], "draft": "", "message": "Groq drafting failed. Check the API key, model, and service status."}
+            return {"configured": True, "title": "", "sections": [], "references": [], "message": "Groq drafting failed. Check the API key, model, and service status."}
 
 
 groq_adapter = GroqAdapter()

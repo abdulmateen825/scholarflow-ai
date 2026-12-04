@@ -1,6 +1,35 @@
 from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+class DraftChart(BaseModel):
+    type: str
+    title: str
+    labels: list[str]
+    dataset_label: str
+    data: list[float]
+
+class DraftImage(BaseModel):
+    query: str
+    url: str
+    caption: str
+
+class DraftSection(BaseModel):
+    heading: str
+    body: str
+    chart: DraftChart | None = None
+    image: DraftImage | None = None
+
+class DraftReference(BaseModel):
+    id: int
+    title: str
+    url: str
+    citation: str
+
+class AssignmentDraft(BaseModel):
+    title: str
+    sections: list[DraftSection]
+    references: list[DraftReference] = Field(default_factory=list)
+
 class AssignmentCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=20000)
@@ -24,6 +53,7 @@ class Assignment(AssignmentCreate):
     created_at: datetime
     attachment_names: list[str] = []
     extracted_text: str = ""
+    draft_json: AssignmentDraft | None = None
 
 class AnalysisRequest(BaseModel):
     assignment_id: str = Field(min_length=1, max_length=64)
