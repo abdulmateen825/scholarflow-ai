@@ -50,7 +50,7 @@ async def callback(code: str, state: str):
 async def status():
     auth = await google_mcp.auth_status()
     token = google_token_repository.get() if auth["auth_mode"] == "oauth" else None
-    return {**auth,"scopes":token["scopes"].split() if token and token.get("scopes") else [],"expires_at":token.get("expires_at") if token else None}
+    return {**auth,"profile_name":token.get("profile_name", "") if token else "","scopes":token["scopes"].split() if token and token.get("scopes") else [],"expires_at":token.get("expires_at") if token else None}
 
 @router.post("/disconnect")
 async def disconnect():

@@ -29,6 +29,7 @@ backend/uploads/**
 !backend/uploads/.gitkeep
 backend/export_assets/
 generated/**
+history-images/
 
 # Logs and transient files.
 *.log

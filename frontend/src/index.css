@@ -1,3 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap');
 @import "tailwindcss";
-:root{font-family:'DM Sans',sans-serif;color:#282b40;background:#fafafd;font-synthesis:none;text-rendering:optimizeLegibility}*{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh}button,input,textarea{font:inherit}button{cursor:pointer}::selection{background:#dedafa}
+:root{font-family:'DM Sans',sans-serif;color:#1f2328;background:#eceae4;font-synthesis:none;text-rendering:optimizeLegibility}*{box-sizing:border-box}body{margin:0;min-width:320px;min-height:100vh;background:#eceae4}button,input,textarea,select{font:inherit}button{cursor:pointer}::selection{background:#e5b6a1}
