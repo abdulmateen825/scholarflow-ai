@@ -133,9 +133,8 @@ def render_chart(chart: dict) -> io.BytesIO:
 async def download_image(url: str, local_path: str = "") -> io.BytesIO | None:
     if local_path:
         try:
-            assets_root = settings.export_assets_dir.resolve()
             candidate = Path(local_path).resolve()
-            if candidate.is_relative_to(assets_root) and candidate.is_file():
+            if candidate.is_file() and candidate.stat().st_size <= 10 * 1024 * 1024:
                 return io.BytesIO(candidate.read_bytes())
         except (OSError, ValueError):
             pass
@@ -176,6 +175,17 @@ def _section_text(text: str) -> str:
     return "\n".join(line for line in str(text or "").splitlines() if not _LEAKED_METADATA_LINE.match(line)).strip()
 
 
+async def _chart_buffer(chart: dict) -> tuple[io.BytesIO | None, bool]:
+    chart = _as_dict(chart)
+    image_path = str(chart.get("image_path") or chart.get("path") or "")
+    image_url = str(chart.get("image_url") or chart.get("url") or "")
+    if image_path or image_url:
+        return await download_image(image_url, image_path), True
+    if chart.get("type") in {"bar", "line", "pie", "doughnut"}:
+        return await asyncio.to_thread(render_chart, chart), False
+    return None, False
+
+
 async def build_docx(assignment: dict) -> bytes:
     assignment = _as_dict(assignment)
     document = Document()
@@ -190,9 +200,15 @@ async def build_docx(assignment: dict) -> bytes:
         document.add_paragraph(_docx_text(_section_text(section.get("body", ""))))
         chart = section.get("chart")
         if chart:
-            buffer = await download_image("", chart.get("path", "")) if chart.get("path") else await asyncio.to_thread(render_chart, chart)
-            if buffer.getbuffer().nbytes:
-                document.add_picture(buffer, width=Inches(6))
+            buffer, image_chart = await _chart_buffer(chart)
+            if buffer and buffer.getbuffer().nbytes:
+                try:
+                    document.add_picture(buffer, width=Inches(6))
+                    caption = chart.get("caption") or chart.get("title")
+                    if image_chart and caption:
+                        document.add_paragraph(_docx_text(caption), style="Caption")
+                except Exception:
+                    pass
         image = section.get("image") or {}
         buffer = await download_image(image.get("url", ""), image.get("path", ""))
         if buffer:
@@ -352,9 +368,15 @@ async def build_pdf(assignment: dict) -> bytes:
 
         chart = section.get("chart")
         if chart:
-            buffer = await download_image("", chart.get("path", "")) if chart.get("path") else await asyncio.to_thread(render_chart, chart)
-            if buffer.getbuffer().nbytes:
-                story.extend([_scaled_image(buffer, doc.width, doc.height * 0.65), Spacer(1, 10)])
+            buffer, image_chart = await _chart_buffer(chart)
+            if buffer and buffer.getbuffer().nbytes:
+                try:
+                    story.extend([_scaled_image(buffer, doc.width, doc.height * 0.65), Spacer(1, 10)])
+                    caption = chart.get("caption") or chart.get("title")
+                    if image_chart and caption:
+                        story.extend([_paragraph(caption, styles["Caption"]), Spacer(1, 5)])
+                except Exception:
+                    pass
 
         image_data = section.get("image") or {}
         buffer = await download_image(image_data.get("url", ""), image_data.get("path", ""))

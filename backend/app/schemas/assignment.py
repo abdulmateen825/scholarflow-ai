@@ -1,14 +1,65 @@
 from datetime import date, datetime
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from collections.abc import Mapping
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 class DraftChart(BaseModel):
-    type: str
-    title: str
-    labels: list[str]
-    dataset_label: str
-    data: list[float]
+    type: str = "image"
+    title: str = ""
+    labels: list[str] = Field(default_factory=list)
+    dataset_label: str = ""
+    data: list[float] = Field(default_factory=list)
     path: str = ""
     url: str = ""
+    caption: str | None = None
+    image_path: str | None = None
+    image_url: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_chart(cls, value):
+        if not isinstance(value, Mapping):
+            return {}
+        data = dict(value)
+        path = data.get("image_path") or data.get("path")
+        url = data.get("image_url") or data.get("url")
+        if path and not data.get("image_path"):
+            data["image_path"] = path
+        if url and not data.get("image_url"):
+            data["image_url"] = url
+        caption = data.get("caption")
+        title = data.get("title")
+        has_image = bool(data.get("image_path") or data.get("image_url"))
+        if has_image and not title:
+            data["title"] = caption or "Figure"
+            data["type"] = "image"
+        elif not isinstance(data.get("type"), str) or not data.get("type"):
+            data["type"] = "image"
+        if not isinstance(data.get("title"), str):
+            data["title"] = str(data.get("title") or caption or "Figure")
+        if not isinstance(data.get("caption"), str):
+            data["caption"] = None
+        if not isinstance(data.get("labels"), list):
+            data["labels"] = []
+        else:
+            data["labels"] = [str(item) for item in data["labels"]]
+        if not isinstance(data.get("data"), list):
+            data["data"] = []
+        else:
+            values = []
+            for item in data["data"]:
+                try:
+                    values.append(float(item))
+                except (TypeError, ValueError):
+                    continue
+            data["data"] = values
+        for key in ("dataset_label", "path", "url", "image_path", "image_url"):
+            if data.get(key) is not None and not isinstance(data[key], str):
+                data[key] = str(data[key])
+        if not data.get("type"):
+            data["type"] = "image"
+        if not isinstance(data.get("dataset_label"), str):
+            data["dataset_label"] = ""
+        return data
 
 class DraftImage(BaseModel):
     query: str
@@ -21,6 +72,17 @@ class DraftSection(BaseModel):
     body: str
     chart: DraftChart | None = None
     image: DraftImage | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_malformed_chart(cls, value):
+        if not isinstance(value, Mapping):
+            return value
+        data = dict(value)
+        chart = data.get("chart")
+        if chart is not None and not isinstance(chart, (Mapping, DraftChart)):
+            data["chart"] = None
+        return data
 
 class DraftReference(BaseModel):
     id: int

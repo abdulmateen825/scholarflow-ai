@@ -1,9 +1,19 @@
-import json
+from datetime import datetime, timezone
+import io
+from uuid import uuid4
 
+import fitz
 import httpx
 import pytest
+from docx import Document
+from fastapi import Response
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
+from app.api.routes import assignments as assignment_routes
+from app.schemas.assignment import Assignment, AssignmentDraft, DraftSection
 from app.services import classroom_service, drive_upload_service
+from app.services.export_service import build_docx, build_pdf
 
 
 @pytest.mark.asyncio
@@ -73,15 +83,6 @@ async def test_project_permission_denied_returns_manual_attach_fallback(monkeypa
     assert result["drive_web_link"].endswith("drive-1")
     assert result["classroom_link"].endswith("/work")
     assert not any(path.endswith(":turnIn") for path in seen)
-from datetime import datetime, timezone
-import io
-
-import fitz
-from docx import Document
-from fastapi import Response
-from app.api.routes import assignments as assignment_routes
-from app.schemas.assignment import Assignment, AssignmentDraft, DraftSection
-
 
 @pytest.mark.asyncio
 async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
@@ -121,3 +122,32 @@ async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
                 assert expected in text
                 assert "Course link:" not in text and "Google Drive material:" not in text
             assert marker not in text
+
+@pytest.mark.asyncio
+async def test_image_chart_path_is_embedded_with_caption():
+    from app.core.config import settings
+    path = settings.export_assets_dir / f"test-diagram-{uuid4().hex}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    figure = Figure(figsize=(2, 1), dpi=72)
+    FigureCanvasAgg(figure)
+    figure.subplots().plot([0, 1], [0, 1])
+    figure.savefig(path, format="png")
+    payload = {
+        "title": "Image chart", "author": "Student",
+        "draft_json": {"title": "Image chart", "author": "Student", "sections": [{
+            "heading": "Architecture", "body": "The diagram shows the service flow.",
+            "chart": {"caption": "Architecture diagram", "image_path": str(path)},
+        }]},
+    }
+    try:
+        docx_bytes = await build_docx(payload)
+        document = Document(io.BytesIO(docx_bytes))
+        assert len(document.inline_shapes) == 1
+        assert any(paragraph.text == "Architecture diagram" for paragraph in document.paragraphs)
+
+        pdf_bytes = await build_pdf(payload)
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+            assert any(page.get_images(full=True) for page in pdf)
+            assert "Architecture diagram" in "\n".join(page.get_text() for page in pdf)
+    finally:
+        path.unlink(missing_ok=True)

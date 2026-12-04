@@ -3,6 +3,7 @@ from langchain_core.messages import HumanMessage
 from app.agents import assignment_graph
 from app.repositories.assignment_repository import assignment_repository
 from app.repositories.google_token_repository import google_token_repository
+from app.schemas.assignment import DraftChart
 
 
 async def draft_assignment_record(item, prompt: str = "") -> dict:
@@ -42,19 +43,21 @@ async def draft_assignment_record(item, prompt: str = "") -> dict:
     }
     for section in draft["sections"]:
         chart = section.get("chart")
+        if chart is None:
+            continue
         try:
-            valid_chart = (
-                isinstance(chart, dict)
-                and chart.get("type") in {"bar", "line", "pie", "doughnut"}
-                and len(chart.get("labels", [])) == len(chart.get("data", []))
-            )
-            if not valid_chart:
+            normalized = DraftChart.model_validate(chart).model_dump(mode="json")
+            has_image = bool(normalized.get("image_path") or normalized.get("image_url") or normalized.get("path") or normalized.get("url"))
+            legacy_chart = normalized.get("type") in {"bar", "line", "pie", "doughnut"} and bool(normalized.get("labels")) and len(normalized.get("labels", [])) == len(normalized.get("data", []))
+            if not (has_image or legacy_chart):
                 section["chart"] = None
                 continue
-            chart["title"] = chart.get("title") or section.get("heading", "Assignment chart")
-            chart["dataset_label"] = chart.get("dataset_label") or ""
-            chart["labels"] = [str(value) for value in chart["labels"]]
-            chart["data"] = [float(value) for value in chart["data"]]
+            normalized["title"] = normalized.get("title") or normalized.get("caption") or section.get("heading", "Assignment chart")
+            normalized["caption"] = normalized.get("caption") or (normalized["title"] if has_image else None)
+            normalized["dataset_label"] = normalized.get("dataset_label") or ""
+            normalized["labels"] = [str(value) for value in normalized.get("labels", [])]
+            normalized["data"] = [float(value) for value in normalized.get("data", [])]
+            section["chart"] = normalized
         except (TypeError, ValueError):
             section["chart"] = None
     for index, reference in enumerate(draft["references"], 1):
@@ -63,7 +66,11 @@ async def draft_assignment_record(item, prompt: str = "") -> dict:
         reference.setdefault("url", "")
         reference.setdefault("citation", reference.get("title", "Untitled source"))
     assignment_repository.save_draft(item.id, draft)
-    humanized_draft = {**draft, "sections": state.get("humanized_sections", draft["sections"]), "author": state.get("author_name") or ""}
+    humanized_sections = state.get("humanized_sections", draft["sections"])
+    for index, section in enumerate(humanized_sections):
+        if isinstance(section, dict) and index < len(draft["sections"]):
+            section["chart"] = draft["sections"][index].get("chart")
+    humanized_draft = {**draft, "sections": humanized_sections, "author": state.get("author_name") or ""}
     assignment_repository.save_humanized_draft(item.id, humanized_draft)
     return {
         "configured": bool(state.get("configured")),

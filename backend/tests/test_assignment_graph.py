@@ -1,4 +1,5 @@
-﻿import json
+import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from app.agents import graph, llm, nodes, tools
 from app.agents.state import AssignmentAnalysis, AssignmentDraftOutput, HumanizedDraftOutput
 from app.agents.tools import normalize_source_url
+from app.api.routes import assignments as assignment_routes
+from app.schemas.assignment import Assignment
 
 
 def _sources():
@@ -96,6 +99,33 @@ async def test_sanitizer_removes_leaked_metadata_lines_and_keeps_author():
     })
     assert result["author_name"] == "Student Name"
     assert result["draft_sections"][0]["body"] == "A drafted paragraph."
+
+
+@pytest.mark.asyncio
+async def test_assignment_with_image_chart_validates_and_exports(monkeypatch):
+    row = {
+        "id": "chart-row", "title": "Diagram export", "description": "Brief", "course": "Systems",
+        "due_date": None, "status": "In progress", "created_at": datetime.now(timezone.utc).isoformat(),
+        "attachment_names": [], "draft_json": {"title": "Diagram export", "sections": [{
+            "heading": "Architecture", "body": "A generated diagram illustrates the architecture.",
+            "chart": {"caption": "Test diagram", "image_path": "exports/test.png"},
+        }]}, "humanized_draft_json": {"title": "Diagram export", "sections": [{
+            "heading": "Architecture", "body": "The polished diagram illustrates the architecture.",
+            "chart": {"caption": "Test diagram", "image_url": "https://example.org/test.png"},
+        }]},
+    }
+    assignment = Assignment.model_validate(row)
+    chart = assignment.draft_json.sections[0].chart
+    assert chart.type == "image" and chart.title == "Test diagram"
+    assert chart.image_path == "exports/test.png"
+    humanized_chart = assignment.humanized_draft_json.sections[0].chart
+    assert humanized_chart.type == "image" and humanized_chart.image_url == "https://example.org/test.png"
+    monkeypatch.setattr(assignment_routes.assignment_service, "get_assignment", lambda _id: assignment)
+    monkeypatch.setattr(assignment_routes.google_token_repository, "get", lambda: {"profile_name": "SQLite Student"})
+    docx_response = await assignment_routes.assignments_export_docx("chart-row", "original")
+    pdf_response = await assignment_routes.assignments_export_pdf("chart-row", "original")
+    assert docx_response.status_code == 200 and docx_response.body.startswith(b"PK")
+    assert pdf_response.status_code == 200 and pdf_response.body.startswith(b"%PDF")
 
 
 @pytest.mark.asyncio
@@ -216,3 +246,27 @@ async def test_draft_service_passes_saved_analysis_to_graph(monkeypatch):
     assert captured["author_name"] == "SQLite Student"
     assert result["draft"]["author"] == "SQLite Student"
 
+
+@pytest.mark.asyncio
+async def test_draft_service_normalizes_image_chart_for_both_versions(monkeypatch):
+    from app.services import draft_service
+    raw_chart = {"caption": "Lecture diagram", "image_path": "exports/lecture.png"}
+    section = {"heading": "Architecture", "body": "A diagram summarizes the system.", "chart": raw_chart}
+
+    class Graph:
+        async def ainvoke(self, _state, _config):
+            return {"draft_title": "Systems", "draft_sections": [dict(section)], "humanized_sections": [dict(section)], "references": [], "configured": True, "validation_passed": True, "stage_logs": [], "author_name": ""}
+
+    stored = {}
+    monkeypatch.setattr(draft_service, "assignment_graph", Graph())
+    monkeypatch.setattr(draft_service.google_token_repository, "get", lambda: {})
+    monkeypatch.setattr(draft_service.assignment_repository, "save_draft", lambda _id, value: stored.setdefault("original", value))
+    monkeypatch.setattr(draft_service.assignment_repository, "save_humanized_draft", lambda _id, value: stored.setdefault("humanized", value))
+    item = SimpleNamespace(id="chart-service", title="Systems", course="", description="", extracted_text="", analysis_summary=None, analysis_requirements=[], analysis_outline=[])
+    await draft_service.draft_assignment_record(item)
+    for version in ("original", "humanized"):
+        chart = stored[version]["sections"][0]["chart"]
+        assert chart["type"] == "image"
+        assert chart["title"] == chart["caption"] == "Lecture diagram"
+        assert chart["image_path"] == "exports/lecture.png"
+        assert chart["labels"] == [] and chart["dataset_label"] == "" and chart["data"] == []
