@@ -1,12 +1,17 @@
 from fastapi import APIRouter, File, UploadFile, HTTPException, Response, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 from app.schemas.assignment import Assignment, AssignmentCreate, DraftRequest
 from app.services import assignment_service
-from app.services.analysis_service import draft_assignment
-from app.services.research_service import search_topic
+from app.services.draft_service import draft_assignment_record
 from app.core.config import settings
 from app.repositories.assignment_repository import assignment_repository
 from app.services.export_service import build_docx, build_pdf
+from app.services.drive_upload_service import upload_file_to_drive
+from app.services.classroom_service import submit_assignment_to_classroom
+from app.integrations.google_mcp import google_mcp
+from app.repositories.google_token_repository import google_token_repository
+from app.services.assignment_lock_service import assignment_lock
 import re
 
 router = APIRouter()
@@ -17,6 +22,37 @@ def _export_filename(title: str, extension: str) -> str:
 
 class StatusRequest(BaseModel):
     status: str
+
+
+class SaveToDriveRequest(BaseModel):
+    format: Literal["docx", "pdf"] = "docx"
+    version: Literal["humanized", "original"] = "original"
+
+
+class ApproveAndSubmitRequest(SaveToDriveRequest):
+    approved: bool = False
+
+
+def _require_submission_scopes() -> None:
+    token = google_token_repository.get()
+    scopes = set((token or {}).get("scopes", "").split())
+    required = {
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/classroom.coursework.me",
+    }
+    if not token or not required.issubset(scopes):
+        raise HTTPException(403, "Reconnect Google in Integrations and authorize both drive.file and classroom.coursework.me scopes before saving or submitting.")
+
+
+async def _export_assignment(item, request: SaveToDriveRequest) -> tuple[bytes, str, str]:
+    selected_draft = item.humanized_draft_json if request.version == "humanized" else item.draft_json
+    if not selected_draft:
+        raise HTTPException(409, "The selected draft version is not available")
+    payload = item.model_dump(mode="json")
+    payload["draft_json"] = selected_draft
+    if request.format == "pdf":
+        return await build_pdf(payload), "application/pdf", "pdf"
+    return await build_docx(payload), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
 
 
 @router.get("/", response_model=list[Assignment])
@@ -36,16 +72,12 @@ async def assignments_get(assignment_id: str):
 
 @router.post("/{assignment_id}/draft")
 async def assignments_draft(assignment_id: str, request: DraftRequest):
-    item = assignment_service.get_assignment(assignment_id)
-    context = "\n\n".join(filter(None, [item.title, item.course, item.description, item.extracted_text]))
-    research = await search_topic(f"{item.title} {request.prompt}".strip()) if settings.tavily_api_key else {"configured":False,"results":[]}
-    sources = (research.get("results", []) or [])[:5]
-    result = await draft_assignment(context, request.prompt, sources)
-    if not result.get("configured") or result.get("message"):
-        return result
-    draft = {key: result.get(key) for key in ("title", "sections", "references")}
-    assignment_repository.save_draft(assignment_id, draft)
-    return {"configured":True,"draft":draft,"message":"" if research.get("configured") else "Live web references are unconfigured; this draft contains no external references."}
+    async with assignment_lock(assignment_id):
+        item = assignment_service.get_assignment(assignment_id)
+        result = await draft_assignment_record(item, request.prompt)
+    if not result["configured"] and not result["message"]:
+        result["message"] = "Groq is not configured; this is a local context-only draft."
+    return result
 
 
 @router.post("/{assignment_id}/upload", response_model=Assignment)
@@ -86,3 +118,35 @@ async def assignments_export_pdf(assignment_id: str, version: str = Query("origi
     payload["draft_json"] = selected_draft
     data=await build_pdf(payload)
     return Response(data,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"pdf")}"'})
+
+
+@router.post("/{assignment_id}/save-to-drive")
+async def assignments_save_to_drive(assignment_id: str, request: SaveToDriveRequest):
+    _require_submission_scopes()
+    item = assignment_service.get_assignment(assignment_id)
+    content, mime_type, extension = await _export_assignment(item, request)
+    access_token = await google_mcp.access_token()
+    result = await upload_file_to_drive(access_token, _export_filename(item.title, extension), content, mime_type)
+    return {"status": "saved_to_drive", **result, "drive_web_link": result.get("web_view_link", ""), "format": request.format, "version": request.version}
+
+
+@router.post("/{assignment_id}/approve-and-submit")
+async def assignments_approve_and_submit(assignment_id: str, request: ApproveAndSubmitRequest):
+    if request.approved is not True:
+        raise HTTPException(400, "Explicit approval is required before submitting to Google Classroom.")
+    _require_submission_scopes()
+    item = assignment_service.get_assignment(assignment_id)
+    if not item.classroom_course_id or not item.classroom_coursework_id:
+        raise HTTPException(409, "This assignment is not linked to Google Classroom coursework and cannot be submitted automatically.")
+    content, mime_type, extension = await _export_assignment(item, request)
+    access_token = await google_mcp.access_token()
+    uploaded = await upload_file_to_drive(access_token, _export_filename(item.title, extension), content, mime_type)
+    result = await submit_assignment_to_classroom(
+        access_token,
+        item.classroom_course_id,
+        item.classroom_coursework_id,
+        uploaded["file_id"],
+        uploaded.get("web_view_link", ""),
+        item.classroom_link or "",
+    )
+    return {**result, "drive_file_id": uploaded["file_id"], "drive_web_link": uploaded.get("web_view_link", ""), "format": request.format, "version": request.version}

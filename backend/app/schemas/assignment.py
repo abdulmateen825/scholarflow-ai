@@ -7,11 +7,14 @@ class DraftChart(BaseModel):
     labels: list[str]
     dataset_label: str
     data: list[float]
+    path: str = ""
+    url: str = ""
 
 class DraftImage(BaseModel):
     query: str
     url: str
     caption: str
+    path: str = ""
 
 class DraftSection(BaseModel):
     heading: str
@@ -55,6 +58,12 @@ class Assignment(AssignmentCreate):
     extracted_text: str = ""
     draft_json: AssignmentDraft | None = None
     humanized_draft_json: AssignmentDraft | None = None
+    classroom_course_id: str | None = None
+    classroom_coursework_id: str | None = None
+    classroom_link: str | None = None
+    analysis_summary: str | None = None
+    analysis_requirements: list[str] = Field(default_factory=list)
+    analysis_outline: list[dict] = Field(default_factory=list)
 
 class AnalysisRequest(BaseModel):
     assignment_id: str = Field(min_length=1, max_length=64)

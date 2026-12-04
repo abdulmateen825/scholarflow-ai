@@ -1,12 +1,12 @@
 import base64, hashlib, secrets
 from datetime import datetime, timezone
 from urllib.parse import urlencode
-import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import RedirectResponse
 from app.core.config import settings
 from app.repositories.google_token_repository import google_token_repository
 from app.integrations.google_mcp import google_mcp
+from app.integrations.google_http import google_client
 
 router = APIRouter()
 _states: dict[str, str] = {}
@@ -25,7 +25,7 @@ async def login():
 async def callback(code: str, state: str):
     verifier = _states.pop(state, None)
     if not verifier: raise HTTPException(400, "Invalid or expired OAuth state")
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with google_client() as client:
         response = await client.post("https://oauth2.googleapis.com/token", data={"code":code,"client_id":settings.google_client_id,"client_secret":settings.google_client_secret,"redirect_uri":settings.google_redirect_uri,"grant_type":"authorization_code","code_verifier":verifier})
     if response.is_error: raise HTTPException(502, "Google token exchange failed")
     data = response.json()
@@ -43,7 +43,7 @@ async def status():
 async def disconnect():
     token=google_token_repository.get()
     if token:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with google_client() as client:
             await client.post("https://oauth2.googleapis.com/revoke",params={"token":token["refresh_token"] or token["access_token"]})
         google_token_repository.delete()
     return await google_mcp.auth_status()

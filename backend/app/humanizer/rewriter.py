@@ -10,17 +10,19 @@ _TONE_GUIDANCE = {
 class GroqParagraphRewriter:
     @property
     def configured(self) -> bool:
-        return settings.humanizer_enabled and bool(settings.humanizer_groq_api_key)
+        return settings.humanizer_enabled and bool(settings.humanizer_groq_api_key or settings.groq_api_key)
 
     async def rewrite(self, locked_paragraph: str, tone: Tone, style_sample: str | None = None, personal_notes: str | None = None) -> str:
+        api_key = settings.humanizer_groq_api_key or settings.groq_api_key
         if not self.configured:
             raise RuntimeError("Humanizer is disabled or HUMANIZER_GROQ_API_KEY is not configured")
         from groq import AsyncGroq
-        client = AsyncGroq(api_key=settings.humanizer_groq_api_key)
+        client = AsyncGroq(api_key=api_key)
         style_instruction = f"\nUse this short user-provided style sample as a voice guide only; do not reuse its content:\n{style_sample[:1500]}" if style_sample else ""
         notes_instruction = f"\nUse these class notes/personal observations only where relevant to this paragraph. Weave specific points in naturally; do not force them, invent facts, or change their meaning:\n{personal_notes[:3000]}" if personal_notes else ""
         response = await client.chat.completions.create(
             model=settings.humanizer_groq_model,
+            max_tokens=4096,
             temperature=0.85,
             top_p=0.92,
             frequency_penalty=0.45,

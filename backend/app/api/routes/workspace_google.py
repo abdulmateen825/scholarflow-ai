@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.integrations.google_mcp import google_mcp
+from app.integrations.google_http import google_client
 from app.repositories.assignment_repository import assignment_repository
 from app.services.assignment_service import get_assignment
 
@@ -74,7 +75,7 @@ class GoogleWorkflows:
     async def _rest_classroom_records(self, bearer_token: str) -> list[tuple[dict, dict]]:
         headers = {"Authorization": f"Bearer {bearer_token}"}
         try:
-            async with httpx.AsyncClient(timeout=20) as client:
+            async with google_client() as client:
                 courses_response = await client.get(
                     "https://classroom.googleapis.com/v1/courses",
                     params={"courseStates":"ACTIVE", "pageSize":50}, headers=headers,
@@ -152,6 +153,9 @@ class GoogleWorkflows:
             "description":work.get("description") or "", "course":course_name,
             "due_date":GoogleWorkflows._due_date(work), "status":"Not started",
             "created_at":datetime.now(timezone.utc).isoformat(),
+            "classroom_course_id":str(course.get("id") or ""),
+            "classroom_coursework_id":external,
+            "classroom_link":str(work.get("alternateLink") or ""),
             "attachment_names":attachment_names, "extracted_text":"\n".join(metadata),
         }
 

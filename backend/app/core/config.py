@@ -14,21 +14,22 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5173"
     backend_url: str = "http://localhost:8000"
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
     humanizer_enabled: bool = True
     humanizer_groq_api_key: str | None = None
-    humanizer_groq_model: str = "llama-3.3-70b-versatile"
+    humanizer_groq_model: str = "openai/gpt-oss-20b"
     tavily_api_key: str = ""
     unsplash_access_key: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
-    google_scopes: str = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
+    google_scopes: str = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/classroom.coursework.me https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
     google_classroom_mcp_url: str = "https://classroommcp.googleapis.com/mcp/v1"
     google_drive_mcp_url: str = "https://drivemcp.googleapis.com/mcp/v1"
     google_mcp_access_token: str = ""
     upload_dir: Path = ROOT.parent / "uploads"
     database_path: Path = ROOT.parent / "data" / "scholarflow.sqlite3"
+    export_assets_dir: Path = ROOT / "export_assets"
     max_upload_mb: int = 15
 
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")

@@ -1,14 +1,13 @@
 from fastapi import APIRouter, HTTPException
 from app.core.config import settings
 from app.humanizer.metrics import analyze_text
-from app.humanizer.pipeline import HumanizerPipeline
 from app.humanizer.rewriter import rewriter
 from app.humanizer.schemas import HumanizeRequest
 from app.repositories.assignment_repository import assignment_repository
 from app.services import assignment_service
+from app.services.humanizer_service import humanize_draft_graph
 
 router=APIRouter()
-pipeline=HumanizerPipeline()
 
 def _draft_text(draft: dict) -> str:
     return "\n\n".join(section.get("body", "") for section in draft.get("sections", []))
@@ -29,20 +28,23 @@ async def humanizer_analyze(request: HumanizeRequest):
 
 @router.post("/refine")
 async def humanizer_refine(request: HumanizeRequest):
-    item=None
     if request.assignment_id:
         item=assignment_service.get_assignment(request.assignment_id)
         original=item.draft_json.model_dump(mode="json") if item.draft_json else None
-        if original:
-            result=await pipeline.humanize_draft(original,request.tone,request.style_sample,request.personal_notes)
-        else:
-            source=item.description or item.extracted_text
-            if not source: raise HTTPException(409,"Add assignment instructions or generate a draft before polishing")
-            result=await pipeline.humanize_text(source,request.tone,request.style_sample,request.personal_notes)
-            if result.refined_text:
-                result.refined_draft={"title":item.title,"sections":[{"heading":"Polished text","body":result.refined_text,"chart":None,"image":None}],"references":[]}
+        source=item.description or item.extracted_text
+        if not original and not source:
+            raise HTTPException(409,"Add assignment instructions or generate a draft before polishing")
+        original=original or {"title":item.title,"sections":[{"heading":"Polished text","body":source,"chart":None,"image":None}],"references":[]}
+        result=await humanize_draft_graph(
+            original, request.tone, request.style_sample, request.personal_notes,
+            assignment_id=item.id, assignment_title=item.title,
+        )
         if request.save_to_assignment and result.configured and result.refined_draft:
             assignment_repository.save_humanized_draft(item.id,result.refined_draft)
     else:
-        result=await pipeline.humanize_text(request.text or "",request.tone,request.style_sample,request.personal_notes)
+        draft={"title":"Polished text","sections":[{"heading":"Polished text","body":request.text or "","chart":None,"image":None}],"references":[]}
+        result=await humanize_draft_graph(
+            draft, request.tone, request.style_sample, request.personal_notes,
+            include_refined_draft=False,
+        )
     return result.model_dump(mode="json")

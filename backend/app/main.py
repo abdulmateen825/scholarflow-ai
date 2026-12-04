@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.router import api
 from app.core.config import settings
@@ -16,6 +17,7 @@ async def lifespan(_: FastAPI):
     yield
 
 app = FastAPI(title=settings.app_name, description="AI-powered academic assignment assistant", version="1.0.0", lifespan=lifespan)
+app.mount("/api/v1/assets", StaticFiles(directory=settings.export_assets_dir, check_dir=False), name="export-assets")
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.add_exception_handler(StarletteHTTPException, http_error_handler)
 app.add_exception_handler(Exception, unexpected_error_handler)

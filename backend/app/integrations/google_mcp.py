@@ -1,4 +1,5 @@
 import httpx
+from app.integrations.google_http import google_client
 import json
 import asyncio
 from datetime import datetime, timezone, timedelta
@@ -31,7 +32,7 @@ class GoogleMCP:
         token = bearer_token if bearer_token is not None else await self.access_token()
         if token: headers["Authorization"] = f"Bearer {token}"
         if session_id: headers["Mcp-Session-Id"] = session_id
-        async with httpx.AsyncClient(timeout=12) as client:
+        async with google_client() as client:
             if method != "initialize" and session_id is None:
                 init = await client.post(url, headers=headers, json={"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ScholarFlow AI","version":"1.0.0"}}})
                 if init.is_error:
@@ -40,7 +41,7 @@ class GoogleMCP:
                 if session_id: headers["Mcp-Session-Id"] = session_id
                 await client.post(url, headers=headers, json={"jsonrpc":"2.0","method":"notifications/initialized"})
         body = {"jsonrpc":"2.0", "id":1, "method":method, "params":params or {}}
-        async with httpx.AsyncClient(timeout=12) as client:
+        async with google_client() as client:
             response = await client.post(url, headers=headers, json=body)
         return self._payload(response), response.headers.get("Mcp-Session-Id") or session_id, response.status_code
 
@@ -141,7 +142,7 @@ class GoogleMCP:
 
     async def _refresh_oauth_token(self, token: dict) -> str:
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with google_client() as client:
                 response = await client.post(
                     "https://oauth2.googleapis.com/token",
                     data={

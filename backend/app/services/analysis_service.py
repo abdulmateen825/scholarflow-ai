@@ -1,5 +1,25 @@
 from app.integrations.ai.groq_adapter import groq_adapter
+from app.schemas.assignment import AnalysisResult
 from app.services.image_search import resolve_image
+
+
+async def analyze_assignment_record(item) -> dict:
+    """Run the graph's analysis stage and persist its rubric and outline."""
+    from app.agents.nodes import analyze_assignment_node
+    from app.repositories.assignment_repository import assignment_repository
+
+    result = await analyze_assignment_node({
+        "assignment_id": item.id,
+        "assignment_title": item.title,
+        "course_name": item.course,
+        "instructions": item.description,
+        "attachments_text": item.extracted_text,
+        "author_name": "",
+    })
+    assignment_repository.save_analysis(
+        item.id, result.get("summary", ""), result.get("requirements", []), result.get("outline", [])
+    )
+    return result
 
 
 async def analyze_assignment(text: str) -> AnalysisResult:

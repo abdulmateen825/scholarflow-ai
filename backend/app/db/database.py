@@ -14,7 +14,9 @@ def initialize_database() -> None:
         CREATE TABLE IF NOT EXISTS assignments (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
             course TEXT NOT NULL DEFAULT '', due_date TEXT, status TEXT NOT NULL DEFAULT 'Not started',
-            created_at TEXT NOT NULL, attachment_names TEXT NOT NULL DEFAULT '[]', extracted_text TEXT NOT NULL DEFAULT '', external_id TEXT UNIQUE, draft_json TEXT, humanized_draft_json TEXT
+            created_at TEXT NOT NULL, attachment_names TEXT NOT NULL DEFAULT '[]', extracted_text TEXT NOT NULL DEFAULT '', external_id TEXT UNIQUE, draft_json TEXT, humanized_draft_json TEXT,
+            classroom_course_id TEXT, classroom_coursework_id TEXT, classroom_link TEXT,
+            analysis_summary TEXT, analysis_requirements TEXT, analysis_outline TEXT
         );
         CREATE TABLE IF NOT EXISTS memories (
             id TEXT PRIMARY KEY, content TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general',
@@ -32,6 +34,8 @@ def initialize_database() -> None:
             "created_at": "TEXT NOT NULL DEFAULT ''", "attachment_names": "TEXT NOT NULL DEFAULT '[]'",
             "extracted_text": "TEXT NOT NULL DEFAULT ''", "external_id": "TEXT",
             "draft_json": "TEXT", "humanized_draft_json": "TEXT",
+            "classroom_course_id": "TEXT", "classroom_coursework_id": "TEXT", "classroom_link": "TEXT",
+            "analysis_summary": "TEXT", "analysis_requirements": "TEXT", "analysis_outline": "TEXT",
         })
         _ensure_columns(db, "memories", {
             "id": "TEXT NOT NULL DEFAULT ''", "content": "TEXT NOT NULL DEFAULT ''",
