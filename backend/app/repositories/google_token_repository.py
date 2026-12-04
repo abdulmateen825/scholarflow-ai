@@ -1,0 +1,26 @@
+from app.db.database import connection
+
+
+class GoogleTokenRepository:
+    def get(self):
+        with connection() as db:
+            row = db.execute("SELECT * FROM google_tokens WHERE id=1").fetchone()
+        return dict(row) if row else None
+
+    def save(self, token: dict):
+        with connection() as db:
+            db.execute("""INSERT INTO google_tokens(id,access_token,refresh_token,token_uri,client_id,scopes,expires_at)
+            VALUES(1,:access_token,:refresh_token,:token_uri,:client_id,:scopes,:expires_at)
+            ON CONFLICT(id) DO UPDATE SET access_token=excluded.access_token,refresh_token=excluded.refresh_token,
+            token_uri=excluded.token_uri,client_id=excluded.client_id,scopes=excluded.scopes,expires_at=excluded.expires_at""", token)
+
+    def delete(self):
+        with connection() as db:
+            db.execute("DELETE FROM google_tokens WHERE id=1")
+
+    def update_access(self, access_token: str, expires_at: str):
+        with connection() as db:
+            db.execute("UPDATE google_tokens SET access_token=?,expires_at=? WHERE id=1", (access_token, expires_at))
+
+
+google_token_repository = GoogleTokenRepository()

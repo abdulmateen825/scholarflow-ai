@@ -1,0 +1,47 @@
+import base64, hashlib, secrets
+from datetime import datetime, timezone
+from urllib.parse import urlencode
+import httpx
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import RedirectResponse
+from app.core.config import settings
+from app.repositories.google_token_repository import google_token_repository
+
+router = APIRouter()
+_states: dict[str, str] = {}
+
+@router.get("/login")
+async def login():
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(503, "Google OAuth client is not configured")
+    state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
+    _states[state] = verifier
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    query = urlencode({"client_id":settings.google_client_id,"redirect_uri":settings.google_redirect_uri,"response_type":"code","scope":settings.google_scopes,"access_type":"offline","prompt":"consent","state":state,"code_challenge":challenge,"code_challenge_method":"S256"})
+    return {"authorization_url":f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
+
+@router.get("/callback")
+async def callback(code: str, state: str):
+    verifier = _states.pop(state, None)
+    if not verifier: raise HTTPException(400, "Invalid or expired OAuth state")
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post("https://oauth2.googleapis.com/token", data={"code":code,"client_id":settings.google_client_id,"client_secret":settings.google_client_secret,"redirect_uri":settings.google_redirect_uri,"grant_type":"authorization_code","code_verifier":verifier})
+    if response.is_error: raise HTTPException(502, "Google token exchange failed")
+    data = response.json()
+    expiry = datetime.now(timezone.utc).timestamp() + int(data.get("expires_in", 3600))
+    google_token_repository.save({"access_token":data["access_token"],"refresh_token":data.get("refresh_token", ""),"token_uri":"https://oauth2.googleapis.com/token","client_id":settings.google_client_id,"scopes":data.get("scope",settings.google_scopes),"expires_at":datetime.fromtimestamp(expiry,timezone.utc).isoformat()})
+    return RedirectResponse(settings.frontend_url + "/?google=connected")
+
+@router.get("/status")
+async def status():
+    token=google_token_repository.get()
+    return {"connected":bool(token),"scopes":token["scopes"].split() if token else [],"expires_at":token["expires_at"] if token else None}
+
+@router.post("/disconnect")
+async def disconnect():
+    token=google_token_repository.get()
+    if token:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post("https://oauth2.googleapis.com/revoke",params={"token":token["refresh_token"] or token["access_token"]})
+        google_token_repository.delete()
+    return {"connected":False}
