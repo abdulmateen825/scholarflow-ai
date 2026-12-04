@@ -34,15 +34,15 @@ async def humanizer_refine(request: HumanizeRequest):
         item=assignment_service.get_assignment(request.assignment_id)
         original=item.draft_json.model_dump(mode="json") if item.draft_json else None
         if original:
-            result=await pipeline.humanize_draft(original,request.tone,request.style_sample)
+            result=await pipeline.humanize_draft(original,request.tone,request.style_sample,request.personal_notes)
         else:
             source=item.description or item.extracted_text
             if not source: raise HTTPException(409,"Add assignment instructions or generate a draft before polishing")
-            result=await pipeline.humanize_text(source,request.tone,request.style_sample)
+            result=await pipeline.humanize_text(source,request.tone,request.style_sample,request.personal_notes)
             if result.refined_text:
                 result.refined_draft={"title":item.title,"sections":[{"heading":"Polished text","body":result.refined_text,"chart":None,"image":None}],"references":[]}
         if request.save_to_assignment and result.configured and result.refined_draft:
             assignment_repository.save_humanized_draft(item.id,result.refined_draft)
     else:
-        result=await pipeline.humanize_text(request.text or "",request.tone,request.style_sample)
+        result=await pipeline.humanize_text(request.text or "",request.tone,request.style_sample,request.personal_notes)
     return result.model_dump(mode="json")

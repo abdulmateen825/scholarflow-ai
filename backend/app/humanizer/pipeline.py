@@ -9,7 +9,7 @@ class HumanizerPipeline:
     def __init__(self):
         self.locker = TokenLocker()
 
-    async def _paragraphs(self, text: str, tone: Tone, style_sample: str | None):
+    async def _paragraphs(self, text: str, tone: Tone, style_sample: str | None, personal_notes: str | None):
         fragments = re.split(r"(\n\s*\n)", text)
         diagnostics: list[ParagraphDiagnostic] = []
         rewritten_count = skipped_count = citation_count = protected_count = 0
@@ -22,14 +22,14 @@ class HumanizerPipeline:
             protected_count += len(locker.tokens)
             if not before["needs_polish"]:
                 skipped_count += 1
-                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="No polish signal"))
+                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], opener_diversity_score=before["opener_diversity_score"], after_opener_diversity_score=before["opener_diversity_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="No polish signal"))
                 continue
             if not rewriter.configured:
                 skipped_count += 1
-                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="Humanizer key is not configured"))
+                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], opener_diversity_score=before["opener_diversity_score"], after_opener_diversity_score=before["opener_diversity_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="Humanizer key is not configured"))
                 continue
             try:
-                generated = await rewriter.rewrite(locker.text, tone, style_sample)
+                generated = await rewriter.rewrite(locker.text, tone, style_sample, personal_notes)
                 unlocked, intact = locker.unlock(generated)
                 after = analyze_paragraph(unlocked)
                 if not intact:
@@ -41,20 +41,20 @@ class HumanizerPipeline:
                 else:
                     fragments[index] = unlocked
                     rewritten_count += 1
-                    diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=after["burstiness_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=True, preserved_tokens=len(locker.tokens)))
+                    diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=after["burstiness_score"], opener_diversity_score=before["opener_diversity_score"], after_opener_diversity_score=after["opener_diversity_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=True, preserved_tokens=len(locker.tokens)))
                     continue
                 skipped_count += 1
-                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason=reason, preserved_tokens=len(locker.tokens)))
+                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], opener_diversity_score=before["opener_diversity_score"], after_opener_diversity_score=before["opener_diversity_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason=reason, preserved_tokens=len(locker.tokens)))
             except Exception:
                 skipped_count += 1
-                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="Rewrite failed; kept original paragraph", preserved_tokens=len(locker.tokens)))
+                diagnostics.append(ParagraphDiagnostic(index=index//2, before_burstiness=before["burstiness_score"], after_burstiness=before["burstiness_score"], opener_diversity_score=before["opener_diversity_score"], after_opener_diversity_score=before["opener_diversity_score"], filler_phrases_found=before["filler_phrases_found"], rewritten=False, skipped_reason="Rewrite failed; kept original paragraph", preserved_tokens=len(locker.tokens)))
         return "".join(fragments), diagnostics, rewritten_count, skipped_count, citation_count, protected_count
 
-    async def humanize_text(self, text: str, tone: Tone = "natural_student", style_sample: str | None = None) -> HumanizeResponse:
+    async def humanize_text(self, text: str, tone: Tone = "natural_student", style_sample: str | None = None, personal_notes: str | None = None) -> HumanizeResponse:
         before_data = analyze_text(text)
         if not settings.humanizer_enabled:
             return HumanizeResponse(configured=False, refined_text=text, before_metrics=HumanizeMetrics(**{k:v for k,v in before_data.items() if k != "paragraphs"}), after_metrics=HumanizeMetrics(**{k:v for k,v in before_data.items() if k != "paragraphs"}), message="Humanizer is disabled by HUMANIZER_ENABLED.")
-        refined, diagnostics, rewritten, skipped, citations, protected = await self._paragraphs(text, tone, style_sample)
+        refined, diagnostics, rewritten, skipped, citations, protected = await self._paragraphs(text, tone, style_sample, personal_notes)
         after_data = analyze_text(refined)
         before = HumanizeMetrics(**{k:v for k,v in before_data.items() if k != "paragraphs"}, paragraphs_rewritten=rewritten, paragraphs_skipped=skipped, citations_preserved=citations, protected_tokens_preserved=protected)
         after = HumanizeMetrics(**{k:v for k,v in after_data.items() if k != "paragraphs"}, paragraphs_rewritten=rewritten, paragraphs_skipped=skipped, citations_preserved=citations, protected_tokens_preserved=protected)
@@ -62,13 +62,13 @@ class HumanizerPipeline:
         message = "" if configured else "Local diagnostics completed; configure HUMANIZER_GROQ_API_KEY to rewrite flagged paragraphs."
         return HumanizeResponse(configured=configured, refined_text=refined, before_metrics=before, after_metrics=after, paragraph_diagnostics=diagnostics, message=message)
 
-    async def humanize_draft(self, draft: dict, tone: Tone = "natural_student", style_sample: str | None = None) -> HumanizeResponse:
+    async def humanize_draft(self, draft: dict, tone: Tone = "natural_student", style_sample: str | None = None, personal_notes: str | None = None) -> HumanizeResponse:
         refined = {**draft, "sections":[dict(section) for section in draft.get("sections", [])]}
         sections = [section for section in refined["sections"] if section.get("body", "").strip()]
         before_text = "\n\n".join(section["body"] for section in sections)
         results = []
         for section in sections:
-            result = await self.humanize_text(section["body"], tone, style_sample)
+            result = await self.humanize_text(section["body"], tone, style_sample, personal_notes)
             section["body"] = result.refined_text
             results.append(result)
         after_text = "\n\n".join(section["body"] for section in sections)

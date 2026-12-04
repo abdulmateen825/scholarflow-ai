@@ -8,6 +8,7 @@ class HumanizeRequest(BaseModel):
     assignment_id: str | None = Field(default=None, max_length=64)
     tone: Tone = "natural_student"
     style_sample: str | None = Field(default=None, max_length=1500)
+    personal_notes: str | None = Field(default=None, max_length=3000)
     save_to_assignment: bool = True
 
     @model_validator(mode="after")
@@ -20,6 +21,8 @@ class ParagraphDiagnostic(BaseModel):
     index: int
     before_burstiness: float
     after_burstiness: float
+    opener_diversity_score: float
+    after_opener_diversity_score: float
     filler_phrases_found: list[str] = Field(default_factory=list)
     rewritten: bool
     skipped_reason: str = ""
@@ -27,6 +30,7 @@ class ParagraphDiagnostic(BaseModel):
 
 class HumanizeMetrics(BaseModel):
     burstiness_score: float
+    opener_diversity_score: float
     avg_sentence_length: float
     filler_phrases_found: list[str] = Field(default_factory=list)
     needs_polish: bool
