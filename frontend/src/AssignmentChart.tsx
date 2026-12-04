@@ -4,7 +4,7 @@ import { Chart as ChartJS, ArcElement, BarElement, CategoryScale, LinearScale, L
 
 ChartJS.register(ArcElement, BarElement, CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend)
 
-export type AssignmentChartData = { type: 'bar'|'line'|'pie'|'doughnut'; title: string; labels: string[]; dataset_label: string; data: number[] }
+export type AssignmentChartData = { type: 'bar'|'line'|'pie'|'doughnut'; title: string; labels: string[]; dataset_label: string; data: number[]; path?: string; url?: string }
 
 export function AssignmentChart({ chart, onExport }: { chart: AssignmentChartData; onExport?: (png: string) => void }) {
   const data = useMemo(() => ({ labels: chart.labels, datasets: [{ label: chart.dataset_label, data: chart.data, backgroundColor: ['#7065df','#62b591','#e5aa67','#67a8c5','#c47a9a','#9b91df'], borderColor: '#7065df', borderWidth: 1 }] }), [chart])

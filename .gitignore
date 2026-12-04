@@ -4,16 +4,70 @@
 backend/.env
 backend/venv/
 backend/.venv/
+
+# Python bytecode, test output, and local tooling caches.
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.coverage
+coverage.xml
+htmlcov/
+
+# JavaScript dependencies and generated build output.
 node_modules/
 frontend/dist/
+frontend/.vite/
+
+# Local runtime uploads and generated figures. Keep source images in frontend/src/assets.
 uploads/**
 !uploads/.gitkeep
+backend/uploads/**
+!backend/uploads/.gitkeep
+backend/export_assets/
 generated/**
+
+# Logs and transient files.
+*.log
+*.log.*
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.temp
+*.bak
+*.orig
+*~
+
+# Local databases and SQLite sidecar files.
 data/assignments.json
 data/assignments.tmp
 data/google_tokens*
 data/*.sqlite3
+data/*.sqlite
+data/*.db
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+
+# Secrets, private keys, and local service credentials.
+secrets/
+*.key
+*.p12
+*.pfx
+credentials.json
+client_secret*.json
+service-account*.json
+*-private-key.pem
+private_key.pem
+
+# OS-generated clutter.
+.DS_Store
+Thumbs.db
+desktop.ini
