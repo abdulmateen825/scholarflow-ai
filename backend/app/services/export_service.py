@@ -2,10 +2,12 @@ import asyncio
 import io
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from urllib.parse import urlparse
 from xml.sax.saxutils import escape
 
 import httpx
+from app.core.config import settings
 from docx import Document
 from docx.shared import Inches
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -81,6 +83,19 @@ def _draft_data(assignment: dict) -> dict:
     return assignment if "sections" in assignment else {}
 
 
+def _author_name(assignment: dict, draft: dict) -> str:
+    author = str(draft.get("author") or assignment.get("author") or "").strip()
+    if author:
+        return author
+    try:
+        from app.repositories.google_token_repository import google_token_repository
+
+        profile = google_token_repository.get() or {}
+        return str(profile.get("profile_name") or "").strip()
+    except Exception:
+        return ""
+
+
 def render_chart(chart: dict) -> io.BytesIO:
     chart = _as_dict(chart)
     figure = Figure(figsize=(8, 4.5), dpi=180, facecolor="white")
@@ -115,7 +130,15 @@ def render_chart(chart: dict) -> io.BytesIO:
     return output
 
 
-async def download_image(url: str) -> io.BytesIO | None:
+async def download_image(url: str, local_path: str = "") -> io.BytesIO | None:
+    if local_path:
+        try:
+            assets_root = settings.export_assets_dir.resolve()
+            candidate = Path(local_path).resolve()
+            if candidate.is_relative_to(assets_root) and candidate.is_file():
+                return io.BytesIO(candidate.read_bytes())
+        except (OSError, ValueError):
+            pass
     if not url or urlparse(url).scheme != "https":
         return None
     try:
@@ -146,24 +169,32 @@ def _docx_text(text: str) -> str:
     return _clean_text(text)
 
 
+_LEAKED_METADATA_LINE = re.compile(r"^\s*(?:Course link|Classroom assignment|Google Drive material)\s*:.*$", re.I)
+
+
+def _section_text(text: str) -> str:
+    return "\n".join(line for line in str(text or "").splitlines() if not _LEAKED_METADATA_LINE.match(line)).strip()
+
+
 async def build_docx(assignment: dict) -> bytes:
     assignment = _as_dict(assignment)
     document = Document()
+    draft = _draft_data(assignment)
+    document.core_properties.author = _clean_text(_author_name(assignment, draft))
     document.add_heading(_docx_text(assignment.get("title", "Assignment")), 0)
     metadata = _metadata(assignment)
     if metadata:
         document.add_paragraph(metadata)
-    draft = _draft_data(assignment)
     for section in draft.get("sections", []):
         document.add_heading(_docx_text(section.get("heading", "Section")), level=1)
-        document.add_paragraph(_docx_text(section.get("body", "")))
+        document.add_paragraph(_docx_text(_section_text(section.get("body", ""))))
         chart = section.get("chart")
         if chart:
-            buffer = await asyncio.to_thread(render_chart, chart)
+            buffer = await download_image("", chart.get("path", "")) if chart.get("path") else await asyncio.to_thread(render_chart, chart)
             if buffer.getbuffer().nbytes:
                 document.add_picture(buffer, width=Inches(6))
         image = section.get("image") or {}
-        buffer = await download_image(image.get("url", ""))
+        buffer = await download_image(image.get("url", ""), image.get("path", ""))
         if buffer:
             try:
                 document.add_picture(buffer, width=Inches(5.8))
@@ -249,6 +280,14 @@ def _scaled_image(buffer: io.BytesIO, max_width: float, max_height: float) -> PD
     return image
 
 
+def _invariant_canvasmaker(*args, **kwargs):
+    # Platypus passes invariant=None explicitly, which would override a partial's default.
+    from reportlab.pdfgen.canvas import Canvas
+
+    kwargs["invariant"] = 1
+    return Canvas(*args, **kwargs)
+
+
 def _pdf_table(data: list[list[str]], width: float, styles: dict) -> Table | None:
     if not data:
         return None
@@ -280,12 +319,12 @@ async def build_pdf(assignment: dict) -> bytes:
     doc = SimpleDocTemplate(
         output,
         pagesize=letter,
-        leftMargin=60,
-        rightMargin=60,
-        topMargin=60,
-        bottomMargin=60,
+        leftMargin=72,
+        rightMargin=72,
+        topMargin=72,
+        bottomMargin=72,
         title=_pdf_safe_text(assignment.get("title", "Assignment")),
-        author="ScholarFlow AI",
+        author=_pdf_safe_text(_author_name(assignment, _draft_data(assignment))),
     )
     base = getSampleStyleSheet()
     styles = {
@@ -305,7 +344,7 @@ async def build_pdf(assignment: dict) -> bytes:
     draft = _draft_data(assignment)
     for section in draft.get("sections", []):
         story.append(_paragraph(section.get("heading", "Section"), styles["Heading"]))
-        story.extend(_body_flowables(section.get("body", ""), styles["Body"], styles["Bullet"]))
+        story.extend(_body_flowables(_section_text(section.get("body", "")), styles["Body"], styles["Bullet"]))
 
         table = _pdf_table(_table_data(section.get("table")), doc.width, styles)
         if table:
@@ -313,12 +352,12 @@ async def build_pdf(assignment: dict) -> bytes:
 
         chart = section.get("chart")
         if chart:
-            buffer = await asyncio.to_thread(render_chart, chart)
+            buffer = await download_image("", chart.get("path", "")) if chart.get("path") else await asyncio.to_thread(render_chart, chart)
             if buffer.getbuffer().nbytes:
                 story.extend([_scaled_image(buffer, doc.width, doc.height * 0.65), Spacer(1, 10)])
 
         image_data = section.get("image") or {}
-        buffer = await download_image(image_data.get("url", ""))
+        buffer = await download_image(image_data.get("url", ""), image_data.get("path", ""))
         if buffer:
             try:
                 story.append(_scaled_image(buffer, doc.width, doc.height * 0.65))
@@ -335,5 +374,5 @@ async def build_pdf(assignment: dict) -> bytes:
             story.append(_paragraph(f"{index}. {_pdf_safe_text(citation)}", styles["Body"]))
             story.append(Spacer(1, 3))
 
-    doc.build(story)
+    doc.build(story, canvasmaker=_invariant_canvasmaker)
     return output.getvalue()

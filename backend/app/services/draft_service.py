@@ -2,10 +2,12 @@ from langchain_core.messages import HumanMessage
 
 from app.agents import assignment_graph
 from app.repositories.assignment_repository import assignment_repository
+from app.repositories.google_token_repository import google_token_repository
 
 
 async def draft_assignment_record(item, prompt: str = "") -> dict:
     context = "\n\n".join(filter(None, [item.title, item.course, item.description, item.extracted_text]))
+    google_profile = google_token_repository.get() or {}
     cached_summary = getattr(item, "analysis_summary", None)
     cached_requirements = getattr(item, "analysis_requirements", None) or []
     cached_outline = getattr(item, "analysis_outline", None) or []
@@ -16,7 +18,7 @@ async def draft_assignment_record(item, prompt: str = "") -> dict:
         "course_name": item.course,
         "instructions": "\n\n".join(filter(None, [item.description, prompt])),
         "attachments_text": item.extracted_text,
-        "author_name": "",
+        "author_name": str(google_profile.get("profile_name") or "").strip(),
         "load_author_profile": True,
         "messages": [HumanMessage(content=context + (f"\n\nStudent request: {prompt}" if prompt else ""))],
         "sources": [], "charts": [], "tool_iterations": 0,
@@ -34,6 +36,7 @@ async def draft_assignment_record(item, prompt: str = "") -> dict:
     state = await assignment_graph.ainvoke(initial, {"recursion_limit": 32})
     draft = {
         "title": state.get("draft_title") or item.title,
+        "author": state.get("author_name") or "",
         "sections": state.get("draft_sections", []),
         "references": state.get("references", []),
     }
@@ -60,7 +63,7 @@ async def draft_assignment_record(item, prompt: str = "") -> dict:
         reference.setdefault("url", "")
         reference.setdefault("citation", reference.get("title", "Untitled source"))
     assignment_repository.save_draft(item.id, draft)
-    humanized_draft = {**draft, "sections": state.get("humanized_sections", draft["sections"])}
+    humanized_draft = {**draft, "sections": state.get("humanized_sections", draft["sections"]), "author": state.get("author_name") or ""}
     assignment_repository.save_humanized_draft(item.id, humanized_draft)
     return {
         "configured": bool(state.get("configured")),

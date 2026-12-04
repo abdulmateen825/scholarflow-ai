@@ -48,8 +48,19 @@ async def _export_assignment(item, request: SaveToDriveRequest) -> tuple[bytes, 
     selected_draft = item.humanized_draft_json if request.version == "humanized" else item.draft_json
     if not selected_draft:
         raise HTTPException(409, "The selected draft version is not available")
+    if hasattr(selected_draft, "model_dump"):
+        selected_draft = selected_draft.model_dump(mode="json")
+    else:
+        selected_draft = dict(selected_draft)
+    profile = google_token_repository.get() or {}
+    profile_name = str(profile.get("profile_name") or "").strip()
+    if not profile_name:
+        from app.agents.nodes import _google_author_name
+        profile_name = await _google_author_name()
+    selected_draft["author"] = str(selected_draft.get("author") or profile_name or "").strip()
     payload = item.model_dump(mode="json")
     payload["draft_json"] = selected_draft
+    payload["author"] = selected_draft["author"]
     if request.format == "pdf":
         return await build_pdf(payload), "application/pdf", "pdf"
     return await build_docx(payload), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
@@ -102,22 +113,14 @@ async def assignments_delete(assignment_id: str):
 @router.get("/{assignment_id}/export/docx")
 async def assignments_export_docx(assignment_id: str, version: str = Query("original", pattern="^(original|polished)$")):
     item=assignment_service.get_assignment(assignment_id)
-    selected_draft = item.humanized_draft_json if version == "polished" else item.draft_json
-    if not selected_draft: raise HTTPException(409, "The selected draft version is not available")
-    payload = item.model_dump(mode="json")
-    payload["draft_json"] = selected_draft
-    data=await build_docx(payload)
-    return Response(data,media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"docx")}"'})
+    data, media_type, _ = await _export_assignment(item, SaveToDriveRequest(format="docx", version="humanized" if version == "polished" else "original"))
+    return Response(data,media_type=media_type,headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"docx")}"'})
 
 @router.get("/{assignment_id}/export/pdf")
 async def assignments_export_pdf(assignment_id: str, version: str = Query("original", pattern="^(original|polished)$")):
     item=assignment_service.get_assignment(assignment_id)
-    selected_draft = item.humanized_draft_json if version == "polished" else item.draft_json
-    if not selected_draft: raise HTTPException(409, "The selected draft version is not available")
-    payload = item.model_dump(mode="json")
-    payload["draft_json"] = selected_draft
-    data=await build_pdf(payload)
-    return Response(data,media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"pdf")}"'})
+    data, media_type, _ = await _export_assignment(item, SaveToDriveRequest(format="pdf", version="humanized" if version == "polished" else "original"))
+    return Response(data,media_type=media_type,headers={"Content-Disposition":f'attachment; filename="{_export_filename(item.title,"pdf")}"'})
 
 
 @router.post("/{assignment_id}/save-to-drive")

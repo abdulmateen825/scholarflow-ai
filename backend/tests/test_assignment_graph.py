@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agents import graph, llm, nodes, tools
 from app.agents.state import AssignmentAnalysis, AssignmentDraftOutput, HumanizedDraftOutput
+from app.agents.tools import normalize_source_url
 
 
 def _sources():
@@ -71,6 +72,30 @@ async def test_graph_uses_one_batch_draft_and_visuals(monkeypatch):
     assert result["validation_passed"]
     assert result["tavily_search_count"] == 1
     assert result["draft_sections"][0]["image"]["path"].endswith("diagram.png")
+    forbidden_placeholder = "test" + "-flow"
+    assert forbidden_placeholder not in str(result)
+    assert all("Distributed Consensus" not in section["heading"] for section in result["draft_sections"])
+
+
+def test_arxiv_url_variants_normalize_to_one_reference():
+    variants = [
+        "http://arxiv.org/html/2510.16850v1",
+        "https://arxiv.org/html/2510.16850v1/",
+        "https://arxiv.org/pdf/2510.16850v1.pdf",
+        "http://arxiv.org/abs/2510.16850v1",
+    ]
+    assert {normalize_source_url(url) for url in variants} == {"https://arxiv.org/abs/2510.16850"}
+
+
+@pytest.mark.asyncio
+async def test_sanitizer_removes_leaked_metadata_lines_and_keeps_author():
+    result = await nodes.output_sanitizer_node({
+        "author_name": "Student Name",
+        "draft_sections": [{"heading": "Introduction", "body": "Course link: https://classroom.google.com\nA drafted paragraph."}],
+        "humanized_sections": [], "references": [],
+    })
+    assert result["author_name"] == "Student Name"
+    assert result["draft_sections"][0]["body"] == "A drafted paragraph."
 
 
 @pytest.mark.asyncio
@@ -127,7 +152,10 @@ async def test_tavily_basic_search_clamps_results_and_caches(monkeypatch):
     calls = []
     class Response:
         def raise_for_status(self): pass
-        def json(self): return {"results": [{"title": "Paper", "url": "https://arxiv.org/1", "content": "x" * 400}]}
+        def json(self): return {"results": [
+            {"title": "Paper", "url": "http://arxiv.org/html/2510.16850v1", "content": "x" * 400},
+            {"title": "Paper PDF", "url": "https://arxiv.org/pdf/2510.16850v1.pdf", "content": "Duplicate."},
+        ]}
     class Client:
         def __init__(self, **kwargs):
             assert kwargs["timeout"].read == 10
@@ -142,7 +170,10 @@ async def test_tavily_basic_search_clamps_results_and_caches(monkeypatch):
     first = await tools.tavily_academic_search.ainvoke({"query": "Consensus   protocols", "max_results": 8})
     second = await tools.tavily_academic_search.ainvoke({"query": "consensus protocols", "max_results": 8})
     assert first == second and len(calls) == 1
-    assert len(json.loads(first)["sources"][0]["snippet"]) == 220
+    sources = json.loads(first)["sources"]
+    assert len(sources) == 1
+    assert sources[0]["url"] == "https://arxiv.org/abs/2510.16850"
+    assert len(sources[0]["snippet"]) == 220
 
 
 @pytest.mark.asyncio
@@ -171,14 +202,17 @@ async def test_draft_service_passes_saved_analysis_to_graph(monkeypatch):
     class Graph:
         async def ainvoke(self, state, _config):
             captured.update(state)
-            return {"draft_title": "Topic", "draft_sections": [], "humanized_sections": [], "references": [], "configured": True, "validation_passed": True, "stage_logs": []}
+            return {**state, "draft_title": "Topic", "draft_sections": [], "humanized_sections": [], "references": [], "configured": True, "validation_passed": True, "stage_logs": []}
 
     monkeypatch.setattr(draft_service, "assignment_graph", Graph())
     monkeypatch.setattr(draft_service.assignment_repository, "save_draft", lambda *_: True)
     monkeypatch.setattr(draft_service.assignment_repository, "save_humanized_draft", lambda *_: True)
+    monkeypatch.setattr(draft_service.google_token_repository, "get", lambda: {"profile_name": "SQLite Student"})
     item = SimpleNamespace(id="a1", title="Topic", course="Systems", description="Prompt", extracted_text="", analysis_summary="Saved summary", analysis_requirements=["Compare"], analysis_outline=[{"heading": "Intro", "target_word_count": 100}])
-    await draft_service.draft_assignment_record(item)
+    result = await draft_service.draft_assignment_record(item)
     assert captured["analysis_cached"] is True
     assert captured["summary"] == "Saved summary"
     assert captured["outline"] == item.analysis_outline
+    assert captured["author_name"] == "SQLite Student"
+    assert result["draft"]["author"] == "SQLite Student"
 

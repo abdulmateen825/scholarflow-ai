@@ -1,0 +1,123 @@
+import json
+
+import httpx
+import pytest
+
+from app.services import classroom_service, drive_upload_service
+
+
+@pytest.mark.asyncio
+async def test_drive_upload_uses_related_multipart(monkeypatch):
+    class Response:
+        status_code = 200
+        def __init__(self, payload): self.payload = payload
+        def raise_for_status(self): return None
+        def json(self): return self.payload
+
+    class Client:
+        last_headers = None
+        last_body = None
+        def __init__(self, **_kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_args): return None
+        async def get(self, _url, **_kwargs): return Response({"files": [{"id": "folder-1"}]})
+        async def post(self, _url, **kwargs):
+            Client.last_headers = kwargs["headers"]
+            Client.last_body = kwargs["content"]
+            return Response({"id": "drive-1", "name": "Draft.docx", "webViewLink": "https://drive.google.com/file/d/drive-1"})
+
+    monkeypatch.setattr(drive_upload_service.httpx, "AsyncClient", Client)
+    result = await drive_upload_service.upload_file_to_drive("token", "Draft.docx", b"docx-bytes", "application/docx")
+    assert result["file_id"] == "drive-1"
+    assert Client.last_headers["Content-Type"].startswith("multipart/related; boundary=")
+    assert b"Draft.docx" in Client.last_body and b"docx-bytes" in Client.last_body
+
+
+def _classroom_client(monkeypatch, handler):
+    original = httpx.AsyncClient
+    def factory(**kwargs):
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+    monkeypatch.setattr(classroom_service.httpx, "AsyncClient", factory)
+
+
+@pytest.mark.asyncio
+async def test_classroom_submission_attaches_then_turns_in(monkeypatch):
+    seen = []
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1"}]})
+        return httpx.Response(200, json={})
+    _classroom_client(monkeypatch, handler)
+    result = await classroom_service.submit_assignment_to_classroom(
+        "token", "course-1", "work-1", "drive-1", "https://drive.google.com/file/d/drive-1", "https://classroom.google.com/work"
+    )
+    assert result["status"] == "submitted"
+    assert any(path.endswith(":modifyAttachments") for _, path in seen)
+    assert any(path.endswith(":turnIn") for _, path in seen)
+
+
+@pytest.mark.asyncio
+async def test_project_permission_denied_returns_manual_attach_fallback(monkeypatch):
+    seen = []
+    def handler(request):
+        seen.append(request.url.path)
+        if request.method == "GET":
+            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1"}]})
+        return httpx.Response(403, json={"error": {"message": "ProjectPermissionDenied: app cannot modify this submission"}})
+    _classroom_client(monkeypatch, handler)
+    result = await classroom_service.submit_assignment_to_classroom(
+        "token", "course-1", "work-1", "drive-1", "https://drive.google.com/file/d/drive-1", "https://classroom.google.com/work"
+    )
+    assert result["status"] == "uploaded_to_drive_manual_attach_required"
+    assert result["drive_web_link"].endswith("drive-1")
+    assert result["classroom_link"].endswith("/work")
+    assert not any(path.endswith(":turnIn") for path in seen)
+from datetime import datetime, timezone
+import io
+
+import fitz
+from docx import Document
+from fastapi import Response
+from app.api.routes import assignments as assignment_routes
+from app.schemas.assignment import Assignment, AssignmentDraft, DraftSection
+
+
+@pytest.mark.asyncio
+async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
+    saved = Assignment(
+        id="export-1", title="Consensus study", description="Instructions only", course="CS-412",
+        due_date=None, status="In progress", created_at=datetime.now(timezone.utc), attachment_names=[],
+        draft_json=AssignmentDraft(title="Consensus study", sections=[DraftSection(heading="Original analysis", body="Original drafted paragraph.\nCourse link: https://classroom.invalid")]),
+        humanized_draft_json=AssignmentDraft(title="Consensus study", sections=[DraftSection(heading="Polished analysis", body="Humanized drafted paragraph.\nGoogle Drive material: metadata leak")]),
+    )
+    monkeypatch.setattr(assignment_routes.assignment_service, "get_assignment", lambda _id: saved)
+    monkeypatch.setattr(assignment_routes, "_require_submission_scopes", lambda: None)
+    monkeypatch.setattr(assignment_routes.google_token_repository, "get", lambda: {"profile_name": "SQLite Student"})
+    async def token(): return "access-token"
+    monkeypatch.setattr(assignment_routes.google_mcp, "access_token", token)
+    uploads = []
+    async def upload(_token, filename, content, mime_type):
+        uploads.append(content)
+        return {"file_id": "f1", "name": filename, "web_view_link": "https://drive.invalid/f1"}
+    monkeypatch.setattr(assignment_routes, "upload_file_to_drive", upload)
+
+    for format_name, local_export in (("docx", assignment_routes.assignments_export_docx), ("pdf", assignment_routes.assignments_export_pdf)):
+        for version, local_version, expected in (("original", "original", "Original drafted paragraph."), ("humanized", "polished", "Humanized drafted paragraph.")):
+            local = await local_export("export-1", local_version)
+            await assignment_routes.assignments_save_to_drive("export-1", assignment_routes.SaveToDriveRequest(format=format_name, version=version))
+            assert uploads.pop() == local.body
+            marker = "test" + "-flow"
+            if format_name == "docx":
+                document = Document(io.BytesIO(local.body))
+                text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+                assert expected in text
+                assert "Course link:" not in text and "Google Drive material:" not in text
+                assert document.core_properties.author == "SQLite Student"
+            else:
+                with fitz.open(stream=local.body, filetype="pdf") as pdf:
+                    text = "\n".join(page.get_text() for page in pdf)
+                    assert pdf.metadata["author"] == "SQLite Student"
+                assert expected in text
+                assert "Course link:" not in text and "Google Drive material:" not in text
+            assert marker not in text

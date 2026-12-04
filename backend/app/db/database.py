@@ -24,7 +24,7 @@ def initialize_database() -> None:
         );
         CREATE TABLE IF NOT EXISTS google_tokens (
             id INTEGER PRIMARY KEY CHECK (id = 1), access_token TEXT NOT NULL, refresh_token TEXT NOT NULL DEFAULT '',
-            token_uri TEXT NOT NULL, client_id TEXT NOT NULL, scopes TEXT NOT NULL, expires_at TEXT
+            token_uri TEXT NOT NULL, client_id TEXT NOT NULL, scopes TEXT NOT NULL, expires_at TEXT, profile_name TEXT NOT NULL DEFAULT ''
         );
         """)
         _ensure_columns(db, "assignments", {
@@ -46,6 +46,7 @@ def initialize_database() -> None:
             "id": "INTEGER NOT NULL DEFAULT 1", "access_token": "TEXT NOT NULL DEFAULT ''",
             "refresh_token": "TEXT NOT NULL DEFAULT ''", "token_uri": "TEXT NOT NULL DEFAULT 'https://oauth2.googleapis.com/token'",
             "client_id": "TEXT NOT NULL DEFAULT ''", "scopes": "TEXT NOT NULL DEFAULT ''", "expires_at": "TEXT",
+            "profile_name": "TEXT NOT NULL DEFAULT ''",
         })
         db.executescript("""
         CREATE INDEX IF NOT EXISTS idx_assignments_created_at ON assignments(created_at DESC);

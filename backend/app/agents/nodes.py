@@ -5,6 +5,7 @@ from typing import Any
 from app.agents.state import AssignmentAnalysis, AssignmentDraftOutput, HumanizedDraftOutput
 from app.agents.tools import (
     TOOLS,
+    deduplicate_sources,
     generate_architecture_diagram,
     tavily_academic_search,
 )
@@ -52,11 +53,10 @@ def _topic_heading(state: dict) -> str:
 
 
 def _make_outline(state: dict, target_words: int = 600, requirements: list[str] | None = None) -> list[dict]:
-    topic = _topic_heading(state)
-    focus = next((str(item).strip() for item in requirements or [] if str(item).strip()), topic)
+    focus = next((str(item).strip() for item in requirements or [] if str(item).strip()), "Evidence and rubric alignment")
     headings = [
-        f"Introduction and Scope: {topic}",
-        f"Core Concepts and System Model: {topic}",
+        "Introduction and Scope",
+        "Core Concepts and System Model",
         f"Rubric Focus: {focus[:70]}",
         "Comparative Evidence and Evaluation",
         "Fault Tolerance and Operational Trade-offs",
@@ -70,7 +70,15 @@ def _make_outline(state: dict, target_words: int = 600, requirements: list[str] 
 
 def _normalized_outline(state: dict, outline: list[dict], requirements: list[str], target_words: int = 600) -> list[dict]:
     generic = {"analysis", "body", "main body", "discussion", "conclusion"}
-    headings = [str(item.get("heading", "")).strip() for item in outline if isinstance(item, dict)]
+    title = _topic_heading(state).casefold()
+    headings = []
+    for item in outline:
+        if not isinstance(item, dict):
+            continue
+        heading = re.sub(r"\s+", " ", str(item.get("heading", ""))).strip()
+        if ":" in heading and title and title in heading.casefold():
+            heading = heading.split(":", 1)[0].strip()
+        headings.append(heading)
     has_intro = any(heading.lower().startswith("introduction") for heading in headings)
     has_conclusion = any(heading.lower().startswith(("conclusion", "recommendation", "summary")) for heading in headings)
     if len(headings) < 5 or len(headings) > 6 or any(heading.lower() in generic for heading in headings) or not has_intro or not has_conclusion:
@@ -94,9 +102,9 @@ def _research_exemptions(instructions: str) -> tuple[bool, bool]:
 
 async def analyze_assignment_node(state: dict) -> dict:
     prompt = (
-        "Analyze these academic assignment instructions. Extract rubric requirements and create 5 or 6 "
+        "Analyze these academic assignment instructions. Extract rubric requirements and create 5 or 6 concise "
         "descriptive, topic-specific, rubric-aligned section headings, including a focused introduction and conclusion. "
-        "Never collapse the body into a generic 'Analysis' section. Assign each section a target_word_count. "
+        "Do not append the assignment title after a colon in headings. Never collapse the body into a generic 'Analysis' section. Assign each section a target_word_count. "
         "By default request academic research and at least one useful chart or architecture diagram. Set research false "
         "only when the prompt explicitly says no external sources or pure reflection only; set charts false only for "
         "pure reflection or when visuals are explicitly prohibited.\n\n" + _assignment_context(state)
@@ -209,10 +217,9 @@ async def _deterministic_tool_fallback(state: dict, reason: str) -> dict:
                 logs.append(f"Diagram generation returned no asset: {value.get('error', 'unknown error')}.")
         except Exception as exc:
             logs.append(f"Diagram generation failed ({exc.__class__.__name__}).")
-    deduped = {item.get("url"): item for item in sources if item.get("url")}
     return _stage(
         state, " ".join(logs),
-        sources=list(deduped.values()), charts=charts, fallback_tools_attempted=True,
+        sources=deduplicate_sources(sources), charts=charts, fallback_tools_attempted=True,
         tavily_search_count=max(1, int(state.get("tavily_search_count", 0))) if state.get("needs_external_research") else int(state.get("tavily_search_count", 0)),
     )
 
@@ -236,14 +243,13 @@ def collect_tool_results_node(state: dict) -> dict:
         sources.extend(item for item in value.get("sources", []) if isinstance(item, dict))
         if value.get("kind") in {"chart", "diagram"} and not value.get("error"):
             charts.append(value)
-    deduped = {item.get("url"): item for item in sources if item.get("url")}
-    return _stage(state, "Tool results added to the assignment context.", sources=list(deduped.values()), charts=charts, tavily_search_count=tavily_search_count)
+    return _stage(state, "Tool results added to the assignment context.", sources=deduplicate_sources(sources), charts=charts, tavily_search_count=tavily_search_count)
 
 
 async def section_drafter_node(state: dict) -> dict:
     outline = state.get("outline") or _make_outline(state)
     source_lines = [f"[{i}] {source.get('title', 'Untitled')} ({source.get('year', '')}) {source.get('url', '')}\n{source.get('snippet', '')}" for i, source in enumerate(state.get("sources", []), 1)]
-    prompt = ("Draft every requested section in one response. Return one section for each heading in the supplied outline, preserve order, finish each section with complete terminal punctuation, and resolve all revision notes. Use only supplied sources and exact [n] citation labels; never invent facts or quantitative data. Include a generated visual reference where relevant.\n" f"Assignment: {_assignment_context(state)}\nOutline: {json.dumps(outline, ensure_ascii=False)}\n" f"Requirements: {json.dumps(state.get('requirements', []), ensure_ascii=False)}\n" f"Revision notes: {json.dumps(state.get('critique_notes', []), ensure_ascii=False)}\n" f"Visual metadata: {json.dumps(state.get('charts', []), ensure_ascii=False)}\n" f"Vetted sources:\n{chr(10).join(source_lines) or 'No sources supplied.'}")
+    prompt = ("Write directly as the student author presenting the technical analysis. Draft every requested section in one response, using concise headings exactly as supplied and preserving order. Never append the assignment title to headings. Do not describe the assignment, rubric, course, or what students are asked to do; present the analysis itself. Finish each section with complete terminal punctuation and resolve all revision notes. Use only supplied sources and exact [n] citation labels; never invent facts or quantitative data. Include a generated visual reference where relevant.\n" f"Assignment context (for technical context only): {_assignment_context(state)}\nOutline: {json.dumps(outline, ensure_ascii=False)}\n" f"Requirements: {json.dumps(state.get('requirements', []), ensure_ascii=False)}\n" f"Revision notes: {json.dumps(state.get('critique_notes', []), ensure_ascii=False)}\n" f"Visual metadata: {json.dumps(state.get('charts', []), ensure_ascii=False)}\n" f"Vetted sources:\n{chr(10).join(source_lines) or 'No sources supplied.'}")
     try:
         from langchain_core.messages import HumanMessage, SystemMessage
         result = await invoke_groq_safe(lambda llm: llm.with_structured_output(AssignmentDraftOutput).ainvoke([SystemMessage(content=_GROQ_SYSTEM_PROMPT), HumanMessage(content=prompt)]), max_tokens=3500)
@@ -305,7 +311,7 @@ async def term_locked_humanizer_node(state: dict) -> dict:
     locked = [TokenLocker().lock(body, [state.get("assignment_title", ""), section.get("heading", "")]) for body, section in zip(original_bodies, sections)]
     prompt_data = [{"heading": section.get("heading", ""), "body": item.text} for section, item in zip(sections, locked)]
     tone = state.get("tone", "natural_student")
-    system = "Polish the complete academic draft in one response. Preserve all claims, structure, citations, numbers, technical terms, and every __LOCK_n__ token exactly once. Do not add evidence. Return every section in order. Vary paragraph structures and sentence openings."
+    system = "Write directly as the student author presenting the technical analysis. Polish the complete academic draft in one response. Never refer to the assignment, rubric, course instructions, or what students are asked to do. Preserve all claims, structure, citations, numbers, technical terms, and every __LOCK_n__ token exactly once. Do not add evidence. Return every section in order. Vary paragraph structures and sentence openings."
     try:
         if not settings.humanizer_enabled:
             raise RuntimeError("Humanizer is disabled")
@@ -335,6 +341,11 @@ async def term_locked_humanizer_node(state: dict) -> dict:
 
 async def _google_author_name() -> str:
     try:
+        from app.repositories.google_token_repository import google_token_repository
+        saved = google_token_repository.get() or {}
+        stored_name = str(saved.get("profile_name") or "").strip()
+        if stored_name:
+            return stored_name
         from app.integrations.google_mcp import google_mcp
 
         token = await google_mcp.access_token()
@@ -345,7 +356,10 @@ async def _google_author_name() -> str:
                 headers={"Authorization": f"Bearer {token}"},
             )
         response.raise_for_status()
-        return str(response.json().get("user", {}).get("displayName") or "").strip()
+        name = str(response.json().get("user", {}).get("displayName") or "").strip()
+        if name:
+            google_token_repository.update_profile_name(name)
+        return name
     except Exception:
         return ""
 
@@ -366,7 +380,13 @@ async def output_sanitizer_node(state: dict) -> dict:
         return value
 
     def clean_sections(items):
-        return [clean(dict(section)) for section in items or []]
+        output = []
+        leaked = re.compile(r"^\s*(?:Course link|Classroom assignment|Google Drive material)\s*:.*$", re.I)
+        for section in items or []:
+            value = clean(dict(section))
+            value["body"] = "\n".join(line for line in str(value.get("body", "")).splitlines() if not leaked.match(line)).strip()
+            output.append(value)
+        return output
 
     references = []
     for item in state.get("references", []):

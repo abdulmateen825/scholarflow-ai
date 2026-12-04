@@ -21,7 +21,8 @@ async def humanize_draft_graph(
         "tone": tone,
         "style_sample": style_sample or "",
         "personal_notes": personal_notes or "",
-        "author_name": "",
+        "author_name": str(draft.get("author") or "").strip(),
+        "load_author_profile": not bool(draft.get("author")),
     })
     response = state.get("humanize_result", {})
     if not response:
@@ -40,6 +41,7 @@ async def humanize_draft_graph(
     if include_refined_draft:
         response["refined_draft"] = {
             "title": state.get("draft_title", draft.get("title", "Assignment")),
+            "author": state.get("author_name") or draft.get("author", ""),
             "sections": state.get("humanized_sections", draft.get("sections", [])),
             "references": state.get("references", draft.get("references", [])),
         }

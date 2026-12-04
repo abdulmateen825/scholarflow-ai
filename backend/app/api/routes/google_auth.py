@@ -29,8 +29,21 @@ async def callback(code: str, state: str):
         response = await client.post("https://oauth2.googleapis.com/token", data={"code":code,"client_id":settings.google_client_id,"client_secret":settings.google_client_secret,"redirect_uri":settings.google_redirect_uri,"grant_type":"authorization_code","code_verifier":verifier})
     if response.is_error: raise HTTPException(502, "Google token exchange failed")
     data = response.json()
+    profile_name = ""
+    try:
+        async with google_client() as client:
+            profile = await client.get(
+                "https://www.googleapis.com/drive/v3/about",
+                params={"fields": "user(displayName)"},
+                headers={"Authorization": f"Bearer {data['access_token']}"},
+            )
+            profile.raise_for_status()
+            profile_name = str(profile.json().get("user", {}).get("displayName") or "").strip()
+    except Exception:
+        # Keep OAuth successful if the profile endpoint is unavailable.
+        profile_name = ""
     expiry = datetime.now(timezone.utc).timestamp() + int(data.get("expires_in", 3600))
-    google_token_repository.save({"access_token":data["access_token"],"refresh_token":data.get("refresh_token", ""),"token_uri":"https://oauth2.googleapis.com/token","client_id":settings.google_client_id,"scopes":data.get("scope",settings.google_scopes),"expires_at":datetime.fromtimestamp(expiry,timezone.utc).isoformat()})
+    google_token_repository.save({"access_token":data["access_token"],"refresh_token":data.get("refresh_token", ""),"token_uri":"https://oauth2.googleapis.com/token","client_id":settings.google_client_id,"scopes":data.get("scope",settings.google_scopes),"expires_at":datetime.fromtimestamp(expiry,timezone.utc).isoformat(),"profile_name":profile_name})
     return RedirectResponse(settings.frontend_url + "/?google=connected")
 
 @router.get("/status")

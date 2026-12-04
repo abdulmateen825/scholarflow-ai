@@ -2,6 +2,8 @@ import json
 import textwrap
 import asyncio
 import time
+import re
+from urllib.parse import urlsplit, urlunsplit
 from pathlib import Path
 
 import httpx
@@ -19,6 +21,34 @@ ACADEMIC_DOMAINS = [
 
 _TAVILY_CACHE: dict[tuple[str, int], tuple[float, str]] = {}
 _TAVILY_LOCK = asyncio.Lock()
+
+
+def normalize_source_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    scheme = "https" if parsed.scheme.lower() in {"http", "https"} else parsed.scheme.lower()
+    host = parsed.netloc.lower()
+    path = re.sub(r"/+", "/", parsed.path).rstrip("/")
+    if host in {"arxiv.org", "www.arxiv.org"}:
+        match = re.search(r"/(?:abs|pdf|html)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?(?:/|$)", path, re.I)
+        if match:
+            return f"https://arxiv.org/abs/{match.group(1)}"
+    if path.lower().endswith(".pdf"):
+        path = path[:-4]
+    return urlunsplit((scheme, host, path, parsed.query, ""))
+
+
+def deduplicate_sources(sources: list[dict]) -> list[dict]:
+    unique: dict[str, dict] = {}
+    for source in sources:
+        if not isinstance(source, dict) or not source.get("url"):
+            continue
+        canonical = normalize_source_url(source["url"])
+        if canonical and canonical not in unique:
+            unique[canonical] = {**source, "url": canonical}
+    return list(unique.values())
 
 
 @tool
@@ -60,6 +90,7 @@ async def tavily_academic_search(query: str, max_results: int = 5) -> str:
             for row in rows
             if row.get("url")
         ]
+        sources = deduplicate_sources(sources)
         result = json.dumps({"configured": True, "sources": sources}, ensure_ascii=False)
         async with _TAVILY_LOCK:
             _TAVILY_CACHE[cache_key] = (time.monotonic() + 1800, result)

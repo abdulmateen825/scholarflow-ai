@@ -30,6 +30,7 @@ class DraftReference(BaseModel):
 
 class AssignmentDraft(BaseModel):
     title: str
+    author: str = ""
     sections: list[DraftSection]
     references: list[DraftReference] = Field(default_factory=list)
 
