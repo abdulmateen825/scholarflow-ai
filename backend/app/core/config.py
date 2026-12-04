@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
-    google_scopes: str = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
+    google_scopes: str = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.me.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
     google_classroom_mcp_url: str = "https://classroommcp.googleapis.com/mcp/v1"
     google_drive_mcp_url: str = "https://drivemcp.googleapis.com/mcp/v1"
     google_mcp_access_token: str = ""

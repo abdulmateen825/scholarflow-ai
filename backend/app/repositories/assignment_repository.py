@@ -46,12 +46,21 @@ class AssignmentRepository:
 
     def upsert_classroom(self, item: dict) -> bool:
         with connection() as db:
-            found = db.execute("SELECT id FROM assignments WHERE external_id=?", (item["external_id"],)).fetchone()
+            found = db.execute("SELECT id,attachment_names,extracted_text FROM assignments WHERE external_id=?", (item["external_id"],)).fetchone()
             if found:
-                db.execute("UPDATE assignments SET title=?,description=?,course=?,due_date=? WHERE external_id=?", (item["title"],item["description"],item["course"],item["due_date"],item["external_id"]))
+                try:
+                    existing_names = json.loads(found["attachment_names"] or "[]")
+                except (TypeError, ValueError):
+                    existing_names = []
+                names = list(dict.fromkeys([*existing_names, *item.get("attachment_names", [])]))
+                extracted = list(dict.fromkeys(filter(None, [found["extracted_text"], item.get("extracted_text", "")])))
+                db.execute("UPDATE assignments SET title=?,description=?,course=?,due_date=?,attachment_names=?,extracted_text=? WHERE external_id=?", (item["title"],item["description"],item["course"],item["due_date"],json.dumps(names, ensure_ascii=False),"\n".join(extracted),item["external_id"]))
                 return False
             db.execute("""INSERT INTO assignments(id,title,description,course,due_date,status,created_at,attachment_names,extracted_text,external_id)
-            VALUES(:id,:title,:description,:course,:due_date,:status,:created_at,'[]','',:external_id)""", item)
+            VALUES(:id,:title,:description,:course,:due_date,:status,:created_at,:attachment_names,:extracted_text,:external_id)""", {
+                **item, "attachment_names":json.dumps(item.get("attachment_names", []), ensure_ascii=False),
+                "extracted_text":item.get("extracted_text", ""),
+            })
             return True
 
     @staticmethod

@@ -26,9 +26,9 @@ class GoogleMCP:
         try: return response.json()
         except ValueError: return {}
 
-    async def request(self, url: str, method: str, params: dict | None = None, session_id: str | None = None) -> tuple[dict, str | None, int]:
+    async def request(self, url: str, method: str, params: dict | None = None, session_id: str | None = None, bearer_token: str | None = None) -> tuple[dict, str | None, int]:
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
-        token = await self.access_token()
+        token = bearer_token if bearer_token is not None else await self.access_token()
         if token: headers["Authorization"] = f"Bearer {token}"
         if session_id: headers["Mcp-Session-Id"] = session_id
         async with httpx.AsyncClient(timeout=12) as client:
@@ -44,22 +44,22 @@ class GoogleMCP:
             response = await client.post(url, headers=headers, json=body)
         return self._payload(response), response.headers.get("Mcp-Session-Id") or session_id, response.status_code
 
-    async def list_tools(self, url: str) -> dict:
-        result, _, code = await self.request(url, "tools/list")
+    async def list_tools(self, url: str, bearer_token: str | None = None) -> dict:
+        result, _, code = await self.request(url, "tools/list", bearer_token=bearer_token)
         if code in (401, 403): return {"available":False,"message":"Google MCP requires OAuth authentication and authorized scopes."}
         if code >= 400: return {"available":False,"message":f"MCP endpoint returned HTTP {code}."}
         if code >= 400 or "error" in result: return {"available":False,"message":"MCP initialization succeeded but tools/list failed."}
         tools = result.get("result",{}).get("tools",[])
         return {"available":True,"message":f"Connected; discovered {len(tools)} tools.","tools":tools}
 
-    async def call_tool(self, name: str, arguments: dict) -> dict:
+    async def call_tool(self, name: str, arguments: dict, bearer_token: str | None = None) -> dict:
         """Call a named MCP tool after discovering the configured service's tools."""
         pairs = [("Google Classroom", settings.google_classroom_mcp_url), ("Google Drive", settings.google_drive_mcp_url)]
         for service, url in pairs:
-            discovered = await self.list_tools(url)
+            discovered = await self.list_tools(url, bearer_token=bearer_token)
             if not discovered.get("available"): continue
             if any(tool.get("name") == name for tool in discovered.get("tools", [])):
-                result, _, code = await self.request(url,"tools/call",{"name":name,"arguments":arguments})
+                result, _, code = await self.request(url,"tools/call",{"name":name,"arguments":arguments},bearer_token=bearer_token)
                 if code in (401,403): return {"error":"Google authentication expired or lacks permissions."}
                 if code >= 400: return {"error":f"Google MCP tool request failed with HTTP {code}."}
                 payload = result.get("result",result)
