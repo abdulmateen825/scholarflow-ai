@@ -8,7 +8,7 @@ router = APIRouter()
 @router.get("/")
 async def integrations():
     return {"integrations": await google_mcp.status(),
-            "openai": {"configured": bool(settings.openai_api_key)},
+            "groq": {"configured": bool(settings.groq_api_key), "model": settings.groq_model},
             "tavily": {"configured": bool(settings.tavily_api_key)}}
 
 

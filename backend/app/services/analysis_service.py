@@ -1,6 +1,9 @@
-from app.integrations.ai.openai_adapter import openai_adapter
-from app.schemas.assignment import AnalysisResult
+from app.integrations.ai.groq_adapter import groq_adapter
 
 
 async def analyze_assignment(text: str) -> AnalysisResult:
-    return await openai_adapter.analyze(text)
+    return await groq_adapter.analyze(text)
+
+
+async def draft_assignment(text: str, prompt: str = "") -> dict:
+    return await groq_adapter.draft(text, prompt)

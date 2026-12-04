@@ -6,15 +6,20 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     app_name: str = "ScholarFlow AI"
-    debug: bool = False
+    debug: bool | str = False
+
+    @property
+    def debug_enabled(self) -> bool:
+        return self.debug is True or str(self.debug).strip().lower() in {"1", "true", "yes", "on"}
     frontend_url: str = "http://localhost:5173"
     backend_url: str = "http://localhost:8000"
-    openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
     tavily_api_key: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"
+    google_scopes: str = "https://www.googleapis.com/auth/classroom.courses.readonly https://www.googleapis.com/auth/classroom.coursework.students.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file"
     google_classroom_mcp_url: str = "https://classroommcp.googleapis.com/mcp/v1"
     google_drive_mcp_url: str = "https://drivemcp.googleapis.com/mcp/v1"
     google_mcp_access_token: str = ""

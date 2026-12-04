@@ -28,6 +28,9 @@ class Assignment(AssignmentCreate):
 class AnalysisRequest(BaseModel):
     assignment_id: str = Field(min_length=1, max_length=64)
 
+class DraftRequest(BaseModel):
+    prompt: str = Field(default="", max_length=5000)
+
 class AnalysisResult(BaseModel):
     configured: bool
     summary: str
