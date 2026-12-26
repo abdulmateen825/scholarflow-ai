@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import io
 import re
 from collections.abc import Mapping
@@ -138,6 +140,20 @@ async def download_image(url: str, local_path: str = "") -> io.BytesIO | None:
                 return io.BytesIO(candidate.read_bytes())
         except (OSError, ValueError):
             pass
+    if url.startswith("data:"):
+        try:
+            header, encoded = url.split(",", 1)
+            mime_type = header[5:].split(";", 1)[0].lower()
+            if mime_type not in {"image/png", "image/jpeg", "image/gif"} or ";base64" not in header:
+                return None
+            if len(encoded) > 4 * 1024 * 1024:
+                return None
+            content = base64.b64decode(encoded, validate=True)
+            if content and len(content) <= 3 * 1024 * 1024:
+                return io.BytesIO(content)
+        except (ValueError, binascii.Error):
+            return None
+        return None
     if not url or urlparse(url).scheme != "https":
         return None
     try:

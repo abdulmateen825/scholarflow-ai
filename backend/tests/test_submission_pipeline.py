@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import base64
 import io
 from uuid import uuid4
 
@@ -123,6 +124,37 @@ async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
                 assert "Course link:" not in text and "Google Drive material:" not in text
             assert marker not in text
 
+
+@pytest.mark.asyncio
+async def test_student_edits_are_saved_as_the_assignment_draft(monkeypatch):
+    saved = Assignment(
+        id="edit-1", title="Field notes", description="", course="Biology",
+        due_date=None, status="In progress", created_at=datetime.now(timezone.utc),
+        attachment_names=[], draft_json=None,
+    )
+    payload = AssignmentDraft(
+        title="Field notes",
+        sections=[DraftSection(
+            heading="Observations",
+            body="The leaves have serrated edges.",
+            image={"query": "leaf", "url": "data:image/png;base64,YQ==", "caption": "Leaf sample"},
+        )],
+    )
+    persisted = {}
+    monkeypatch.setattr(assignment_routes.assignment_service, "get_assignment", lambda _id: saved)
+    monkeypatch.setattr(
+        assignment_routes.assignment_repository,
+        "save_draft",
+        lambda _id, draft: persisted.update(draft) is None,
+    )
+
+    result = await assignment_routes.assignments_save_draft("edit-1", payload)
+
+    assert result.id == "edit-1"
+    assert persisted["sections"][0]["body"] == "The leaves have serrated edges."
+    assert persisted["sections"][0]["image"]["url"] == "data:image/png;base64,YQ=="
+
+
 @pytest.mark.asyncio
 async def test_image_chart_path_is_embedded_with_caption():
     from app.core.config import settings
@@ -132,22 +164,28 @@ async def test_image_chart_path_is_embedded_with_caption():
     FigureCanvasAgg(figure)
     figure.subplots().plot([0, 1], [0, 1])
     figure.savefig(path, format="png")
+    data_url = "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
     payload = {
         "title": "Image chart", "author": "Student",
         "draft_json": {"title": "Image chart", "author": "Student", "sections": [{
             "heading": "Architecture", "body": "The diagram shows the service flow.",
             "chart": {"caption": "Architecture diagram", "image_path": str(path)},
+        }, {
+            "heading": "Field image", "body": "A student-added image.",
+            "image": {"query": "field-image.png", "url": data_url, "caption": "Student field image"},
         }]},
     }
     try:
         docx_bytes = await build_docx(payload)
         document = Document(io.BytesIO(docx_bytes))
-        assert len(document.inline_shapes) == 1
+        assert len(document.inline_shapes) == 2
         assert any(paragraph.text == "Architecture diagram" for paragraph in document.paragraphs)
+        assert any(paragraph.text == "Student field image" for paragraph in document.paragraphs)
 
         pdf_bytes = await build_pdf(payload)
         with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
             assert any(page.get_images(full=True) for page in pdf)
             assert "Architecture diagram" in "\n".join(page.get_text() for page in pdf)
+            assert "Student field image" in "\n".join(page.get_text() for page in pdf)
     finally:
         path.unlink(missing_ok=True)

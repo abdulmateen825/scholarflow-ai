@@ -1,7 +1,7 @@
 from fastapi import APIRouter, File, UploadFile, HTTPException, Response, Query
 from pydantic import BaseModel, Field
 from typing import Literal
-from app.schemas.assignment import Assignment, AssignmentCreate, DraftRequest
+from app.schemas.assignment import Assignment, AssignmentCreate, AssignmentDraft, DraftRequest
 from app.services import assignment_service
 from app.services.draft_service import draft_assignment_record
 from app.core.config import settings
@@ -89,6 +89,14 @@ async def assignments_draft(assignment_id: str, request: DraftRequest):
     if not result["configured"] and not result["message"]:
         result["message"] = "Groq is not configured; this is a local context-only draft."
     return result
+
+
+@router.put("/{assignment_id}/draft", response_model=Assignment)
+async def assignments_save_draft(assignment_id: str, request: AssignmentDraft):
+    assignment_service.get_assignment(assignment_id)
+    if not assignment_repository.save_draft(assignment_id, request.model_dump(mode="json")):
+        raise HTTPException(404, "Assignment not found")
+    return assignment_service.get_assignment(assignment_id)
 
 
 @router.post("/{assignment_id}/upload", response_model=Assignment)
