@@ -63,7 +63,7 @@ class DraftChart(BaseModel):
 
 class DraftImage(BaseModel):
     query: str
-    url: str
+    url: str = Field(max_length=4_200_000)
     caption: str
     path: str = ""
 
