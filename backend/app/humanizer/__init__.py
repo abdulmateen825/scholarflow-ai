@@ -1,3 +1,1 @@
-from app.humanizer.pipeline import HumanizerPipeline
-
-__all__ = ["HumanizerPipeline"]
+"""Wording polish: metrics, protection of citations and numbers, and request models."""

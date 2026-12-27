@@ -1,0 +1,7 @@
+{
+  "name": "mermaid-check",
+  "private": true,
+  "type": "module",
+  "description": "Checks Mermaid syntax for the ScholarFlow backend",
+  "dependencies": { "mermaid": "^13.0.0" }
+}

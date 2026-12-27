@@ -7,10 +7,13 @@ import { HandIn } from '../components/HandIn'
 import { Paper } from '../components/Paper'
 import { PolishPanel } from '../components/PolishPanel'
 import { Requirements } from '../components/Requirements'
+import { RunProgress, RunStopped } from '../components/RunProgress'
 import { Button, DueMark, Icon, WritingSheet } from '../components/ui'
 import { api, filesBody, json, messageOf } from '../lib/api'
 import { ask, notify } from '../lib/feedback'
 import { linkTo, navigate, setLeaveGuard } from '../lib/router'
+import { useRun } from '../lib/runs'
+import type { CitationStyle } from '../lib/runs'
 import type { Assignment, AssignmentDraft, AssignmentStatus } from '../lib/types'
 import { useWorkspace } from '../lib/workspace'
 
@@ -61,10 +64,11 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
   const [started, setStarted] = useState<AssignmentDraft | null>(null)
   const [revision, setRevision] = useState(0)
   const [request, setRequest] = useState('')
+  const [style, setStyle] = useState<CitationStyle>('apa')
   const [job, setJob] = useState<'' | 'analyze' | 'draft' | 'polish' | 'upload'>('')
   const [dirty, setDirty] = useState(false)
   const [driveOpen, setDriveOpen] = useState(false)
-  const seconds = useSeconds(job === 'draft' || job === 'polish')
+  const seconds = useSeconds(job === 'polish')
   const alive = useRef(true)
 
   const accept = useCallback((next: Assignment) => { if (alive.current) setItem(next); put(next) }, [put])
@@ -72,6 +76,11 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
     () => api<Assignment>(`/assignments/${id}`).then(next => { accept(next); setError('') }).catch(failure => setError(messageOf(failure))),
     [accept, id],
   )
+  const drafted = useCallback(() => {
+    void load().then(() => { setStarted(null); setDirty(false); setRevision(value => value + 1) })
+    notify.done('Draft ready. Read it through before you use it.')
+  }, [load])
+  const { run: draftRun, start, resume } = useRun(id, drafted)
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false } }, [load])
 
   useEffect(() => {
@@ -106,17 +115,8 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
     if (!found.configured || found.message) notify.error('The writing service did not answer, so requirements were copied line by line from the brief.')
   })
   const generate = async () => {
-    if (draft && !(await ask({ title: 'Replace the current draft?', body: 'A new draft overwrites both your original draft and the polished version, including your own edits.', action: 'Replace draft', cancel: 'Keep my draft', danger: true }))) return
-    await run('draft', async () => {
-      const result = await api<{ configured: boolean; message: string; validation_passed: boolean }>(`/assignments/${id}/draft`, json('POST', { prompt: request }), 180_000)
-      await load()
-      setStarted(null)
-      setDirty(false)
-      setRevision(value => value + 1)
-      if (!result.configured || result.message) notify.error('The writing service did not finish every step. Read this draft closely, because some sections may only repeat your brief.')
-      else if (!result.validation_passed) notify.error('Draft saved. It may be short or missing citations, so compare it with the requirements.')
-      else notify.done('Draft ready. Read it through before you use it.')
-    })
+    if (draft && !(await ask({ title: 'Replace the current draft?', body: 'The new draft takes its place when it is ready. Your current text is kept as an earlier version.', action: 'Replace draft', cancel: 'Keep my draft', danger: true }))) return
+    await run('draft', () => start(request, style))
   }
   const write = () => {
     setStarted({ title: item.title, author: '', sections: [{ heading: '', body: '', chart: null, image: null }], references: [] })
@@ -145,6 +145,9 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
       <h2>{draft ? 'Write a new draft' : 'Draft from the brief'}</h2>
       <label className="field"><span>Anything to focus on <small>optional</small></span>
         <textarea rows={3} maxLength={5000} value={request} onChange={event => setRequest(event.target.value)} />
+      </label>
+      <label className="field"><span>Reference style</span>
+        <select value={style} onChange={event => setStyle(event.target.value as CitationStyle)}><option value="apa">APA</option><option value="mla">MLA</option><option value="harvard">Harvard</option></select>
       </label>
       <Button tone={draft ? 'plain' : 'primary'} icon="pen" disabled={!!job} onClick={() => void generate()}>{draft ? 'Generate a new draft' : 'Generate draft'}</Button>
     </section>
@@ -195,8 +198,9 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
 
       {/* The editor stays mounted so unsaved text survives a look at another step. */}
       <div hidden={step !== 'draft'}>
-        {job === 'draft' ? (
-          <WritingSheet title="Writing your draft" seconds={seconds} detail="This covers reading the brief, finding academic sources, writing each section and checking the citations. It usually takes under two minutes, and you can look at other steps while you wait." />
+        {draftRun?.status === 'failed' && <RunStopped run={draftRun} busy={job === 'draft'} onResume={() => void run('draft', resume)} />}
+        {draftRun?.status === 'running' ? (
+          <RunProgress run={draftRun} />
         ) : draft ? (
           <div className="with-margin">
             <DraftEditor key={revision} draft={draft} onSave={saveDraft} onDirty={setDirty} />

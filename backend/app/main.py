@@ -8,12 +8,14 @@ from app.api.router import api
 from app.core.config import settings
 from app.core.errors import http_error_handler, unexpected_error_handler
 from app.db.database import initialize_database
+from app.repositories.run_repository import run_repository
 
 logging.basicConfig(level=logging.DEBUG if settings.debug_enabled else logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("scholarflow")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize_database()
+    run_repository.fail_interrupted()
     yield
 
 app = FastAPI(title=settings.app_name, description="AI-powered academic assignment assistant", version="1.0.0", lifespan=lifespan)

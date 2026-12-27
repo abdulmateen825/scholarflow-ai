@@ -4,14 +4,17 @@ from typing import Literal
 from app.schemas.assignment import Assignment, AssignmentCreate, AssignmentDraft, DraftRequest
 from app.services import assignment_service
 from app.services.draft_service import draft_assignment_record
-from app.core.config import settings
 from app.repositories.assignment_repository import assignment_repository
 from app.services.export_service import build_docx, build_pdf
 from app.services.drive_upload_service import upload_file_to_drive
 from app.services.classroom_service import submit_assignment_to_classroom
 from app.integrations.google_mcp import google_mcp
 from app.repositories.google_token_repository import google_token_repository
-from app.services.assignment_lock_service import assignment_lock
+from app.documents.legacy import draft_to_document
+from app.documents.read import walk
+from app.repositories.source_repository import source_repository
+from app.services import document_service
+from app.services.profile_service import google_author_name
 import re
 
 router = APIRouter()
@@ -55,8 +58,7 @@ async def _export_assignment(item, request: SaveToDriveRequest) -> tuple[bytes, 
     profile = google_token_repository.get() or {}
     profile_name = str(profile.get("profile_name") or "").strip()
     if not profile_name:
-        from app.agents.nodes import _google_author_name
-        profile_name = await _google_author_name()
+        profile_name = await google_author_name()
     selected_draft["author"] = str(selected_draft.get("author") or profile_name or "").strip()
     payload = item.model_dump(mode="json")
     payload["draft_json"] = selected_draft
@@ -83,19 +85,26 @@ async def assignments_get(assignment_id: str):
 
 @router.post("/{assignment_id}/draft")
 async def assignments_draft(assignment_id: str, request: DraftRequest):
-    async with assignment_lock(assignment_id):
-        item = assignment_service.get_assignment(assignment_id)
-        result = await draft_assignment_record(item, request.prompt)
-    if not result["configured"] and not result["message"]:
-        result["message"] = "Groq is not configured; this is a local context-only draft."
-    return result
+    return await draft_assignment_record(assignment_service.get_assignment(assignment_id), request.prompt)
 
 
 @router.put("/{assignment_id}/draft", response_model=Assignment)
 async def assignments_save_draft(assignment_id: str, request: AssignmentDraft):
     assignment_service.get_assignment(assignment_id)
-    if not assignment_repository.save_draft(assignment_id, request.model_dump(mode="json")):
-        raise HTTPException(404, "Assignment not found")
+    content, sources = draft_to_document(request.model_dump(mode="json"))
+    known = {item["url"]: item["id"] for item in source_repository.list(assignment_id) if item["url"]}
+    if any(known.get(item["url"]) != item["id"] for item in sources):
+        # The older format numbers sources from 1, so match them to the stored ids by address.
+        number = source_repository.next_number(assignment_id)
+        renamed = {}
+        for item in sources:
+            renamed[item["id"]] = known.get(item["url"]) or f"S{number}"
+            number += item["url"] not in known
+        source_repository.save(assignment_id, [{**item, "id": renamed[item["id"]]} for item in sources if item["url"] not in known])
+        for node in walk(content):
+            if node.get("type") == "citation":
+                node["attrs"]["sourceId"] = renamed[node["attrs"]["sourceId"]]
+    document_service.replace(assignment_id, content, "Before an edit in the older format", author=request.author)
     return assignment_service.get_assignment(assignment_id)
 
 

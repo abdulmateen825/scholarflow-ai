@@ -22,7 +22,10 @@ async def login():
     return {"authorization_url":f"https://accounts.google.com/o/oauth2/v2/auth?{query}"}
 
 @router.get("/callback")
-async def callback(code: str, state: str):
+async def callback(code: str = "", state: str = "", error: str = ""):
+    if error or not code:
+        _states.pop(state, None)
+        return RedirectResponse(settings.frontend_url + "/?google=cancelled")
     verifier = _states.pop(state, None)
     if not verifier: raise HTTPException(400, "Invalid or expired OAuth state")
     async with google_client() as client:

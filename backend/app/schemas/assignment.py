@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from collections.abc import Mapping
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 class DraftChart(BaseModel):
@@ -127,6 +128,7 @@ class Assignment(AssignmentCreate):
     analysis_summary: str | None = None
     analysis_requirements: list[str] = Field(default_factory=list)
     analysis_outline: list[dict] = Field(default_factory=list)
+    classroom_materials: list[dict] = Field(default_factory=list)
 
 class AnalysisRequest(BaseModel):
     assignment_id: str = Field(min_length=1, max_length=64)
@@ -134,8 +136,6 @@ class AnalysisRequest(BaseModel):
 class DraftRequest(BaseModel):
     prompt: str = Field(default="", max_length=5000)
 
-class AnalysisResult(BaseModel):
-    configured: bool
-    summary: str
-    requirements: list[str] = Field(default_factory=list)
-    message: str = ""
+class RunRequest(BaseModel):
+    prompt: str = Field(default="", max_length=5000)
+    citation_style: Literal["apa", "mla", "harvard"] = "apa"

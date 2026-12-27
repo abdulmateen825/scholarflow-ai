@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, field_validator
-from app.services.research_service import search_topic
+from app.integrations.research import find_sources
 
 router = APIRouter()
 
@@ -19,4 +19,5 @@ class ResearchRequest(BaseModel):
 
 @router.post("/search")
 async def research_search(request: ResearchRequest):
-    return await search_topic(request.query)
+    results, notes = await find_sources(request.query)
+    return {"configured": True, "results": [{**item, "content": item["snippet"]} for item in results], "message": " ".join(notes)}

@@ -2,44 +2,28 @@ import re
 from dataclasses import dataclass
 
 _PROTECTED = re.compile(
-    r"\[[0-9]+\]|\([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*,\s*(?:18|19|20)\d{2}[a-z]?\)|"
-    r"\"[^\"\n]+\"|'[^'\n]+'|“[^”\n]+”|‘[^’\n]+’|"
-    r"(?<!\w)\d[\d,]*(?:\.\d+)?\s?%?(?!\w)"
-)
+    r"\$\$.+?\$\$|\$[^$\n]+\$|`[^`\n]+`|\[S\d+(?:\s*[,;]\s*S\d+)*\]|\[\d+\](?!\()|\[[^\]\n]+\]\([^)\n]+\)|\\\[[^\]\n]+\\\]|"
+    r"\([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+)*,\s*(?:18|19|20)\d{2}[a-z]?\)|\"[^\"\n]+\"|“[^”\n]+”|(?<!\w)\d[\d,]*(?:\.\d+)?\s?%?(?!\w)", re.S)
+_TOKEN = re.compile(r"⟦(\d+)⟧")
+
 
 @dataclass
 class LockedText:
     text: str
-    tokens: dict[str, str]
-    citations: int
+    originals: list[str]
 
-    def unlock(self, rewritten: str) -> tuple[str, bool]:
-        restored = rewritten
-        intact = True
-        for placeholder, original in self.tokens.items():
-            if restored.count(placeholder) != 1:
-                intact = False
-            restored = restored.replace(placeholder, original)
-        if "__LOCK_" in restored:
-            intact = False
-        return restored, intact
+    def unlock(self, rewritten: str) -> str | None:
+        """The rewritten text with the originals back in place, or None if any token was lost, repeated or invented."""
+        if sorted(int(number) for number in _TOKEN.findall(rewritten)) != list(range(len(self.originals))):
+            return None
+        return _TOKEN.sub(lambda match: self.originals[int(match[1])], rewritten)
 
-class TokenLocker:
-    def lock(self, text: str, technical_terms: list[str] | None = None) -> LockedText:
-        terms = sorted({term.strip() for term in (technical_terms or []) if term.strip()}, key=len, reverse=True)
-        patterns = [_PROTECTED.pattern]
-        if terms:
-            patterns.append("|".join(re.escape(term) for term in terms))
-        matcher = re.compile("|".join(f"(?:{pattern})" for pattern in patterns), re.IGNORECASE)
-        tokens: dict[str, str] = {}
-        citations = 0
 
-        def replace(match: re.Match) -> str:
-            nonlocal citations
-            original = match.group(0)
-            if re.fullmatch(r"\[\d+\]|\([A-Z].*,\s*(?:18|19|20)\d{2}[a-z]?\)", original): citations += 1
-            placeholder = f"__LOCK_{len(tokens)}__"
-            tokens[placeholder] = original
-            return placeholder
+def lock(text: str) -> LockedText:
+    originals: list[str] = []
 
-        return LockedText(matcher.sub(replace, text), tokens, citations)
+    def replace(match: re.Match) -> str:
+        originals.append(match[0])
+        return f"⟦{len(originals) - 1}⟧"
+
+    return LockedText(_PROTECTED.sub(replace, text), originals)

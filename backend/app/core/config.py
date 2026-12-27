@@ -18,7 +18,19 @@ class Settings(BaseSettings):
     humanizer_enabled: bool = True
     humanizer_groq_api_key: str | None = None
     humanizer_groq_model: str = "openai/gpt-oss-20b"
+    # Used when Groq is rate limited or failing: "gemini", "openrouter" or "" for none.
+    llm_fallback_provider: str = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openrouter/free"
+    # Requests are paced to these per-model limits so a run rarely meets a 429.
+    groq_requests_per_minute: int = 10
+    groq_tokens_per_minute: int = 8000
+    llm_max_calls_per_run: int = 25
+    llm_max_wait_seconds: int = 90
     tavily_api_key: str = ""
+    openalex_api_key: str = ""
     unsplash_access_key: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
@@ -29,6 +41,7 @@ class Settings(BaseSettings):
     google_mcp_access_token: str = ""
     upload_dir: Path = ROOT.parent / "uploads"
     database_path: Path = ROOT.parent / "data" / "scholarflow.sqlite3"
+    checkpoint_path: Path = ROOT.parent / "data" / "agent_checkpoints.sqlite3"
     export_assets_dir: Path = ROOT / "export_assets"
     max_upload_mb: int = 15
 

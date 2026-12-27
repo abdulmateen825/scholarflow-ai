@@ -26,6 +26,36 @@ def initialize_database() -> None:
             id INTEGER PRIMARY KEY CHECK (id = 1), access_token TEXT NOT NULL, refresh_token TEXT NOT NULL DEFAULT '',
             token_uri TEXT NOT NULL, client_id TEXT NOT NULL, scopes TEXT NOT NULL, expires_at TEXT, profile_name TEXT NOT NULL DEFAULT ''
         );
+        CREATE TABLE IF NOT EXISTS runs (
+            id TEXT PRIMARY KEY, assignment_id TEXT NOT NULL, status TEXT NOT NULL, prompt TEXT NOT NULL DEFAULT '',
+            citation_style TEXT NOT NULL DEFAULT 'apa', progress TEXT NOT NULL DEFAULT '{}', error TEXT NOT NULL DEFAULT '',
+            result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_runs_assignment ON runs(assignment_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS sources (
+            assignment_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL,
+            PRIMARY KEY (assignment_id, id)
+        );
+        CREATE TABLE IF NOT EXISTS documents (
+            assignment_id TEXT PRIMARY KEY, content TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', citation_style TEXT NOT NULL DEFAULT 'apa',
+            review TEXT NOT NULL DEFAULT '{}', notes TEXT NOT NULL DEFAULT '[]', outline TEXT NOT NULL DEFAULT '[]',
+            revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS document_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, assignment_id TEXT NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL DEFAULT '',
+            citation_style TEXT NOT NULL DEFAULT 'apa', reason TEXT NOT NULL, words INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_versions_assignment ON document_versions(assignment_id, id DESC);
+        CREATE TABLE IF NOT EXISTS materials (
+            assignment_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+            text TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', PRIMARY KEY (assignment_id, id)
+        );
+        CREATE TABLE IF NOT EXISTS llm_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, step TEXT NOT NULL, provider TEXT NOT NULL,
+            model TEXT NOT NULL, prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0,
+            outcome TEXT NOT NULL, created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_usage_run ON llm_usage(run_id);
         """)
         _ensure_columns(db, "assignments", {
             "id": "TEXT NOT NULL DEFAULT ''", "title": "TEXT NOT NULL DEFAULT ''",
@@ -36,6 +66,7 @@ def initialize_database() -> None:
             "draft_json": "TEXT", "humanized_draft_json": "TEXT",
             "classroom_course_id": "TEXT", "classroom_coursework_id": "TEXT", "classroom_link": "TEXT",
             "analysis_summary": "TEXT", "analysis_requirements": "TEXT", "analysis_outline": "TEXT",
+            "classroom_materials": "TEXT",
         })
         _ensure_columns(db, "memories", {
             "id": "TEXT NOT NULL DEFAULT ''", "content": "TEXT NOT NULL DEFAULT ''",

@@ -3,7 +3,7 @@ import base64
 import io
 from uuid import uuid4
 
-import fitz
+import pymupdf
 import httpx
 import pytest
 from docx import Document
@@ -12,7 +12,8 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from app.api.routes import assignments as assignment_routes
-from app.schemas.assignment import Assignment, AssignmentDraft, DraftSection
+from app.schemas.assignment import Assignment, AssignmentCreate, AssignmentDraft, DraftSection
+from app.services.assignment_service import create_assignment
 from app.services import classroom_service, drive_upload_service
 from app.services.export_service import build_docx, build_pdf
 
@@ -117,7 +118,7 @@ async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
                 assert "Course link:" not in text and "Google Drive material:" not in text
                 assert document.core_properties.author == "SQLite Student"
             else:
-                with fitz.open(stream=local.body, filetype="pdf") as pdf:
+                with pymupdf.open(stream=local.body, filetype="pdf") as pdf:
                     text = "\n".join(page.get_text() for page in pdf)
                     assert pdf.metadata["author"] == "SQLite Student"
                 assert expected in text
@@ -125,34 +126,14 @@ async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
             assert marker not in text
 
 
-@pytest.mark.asyncio
-async def test_student_edits_are_saved_as_the_assignment_draft(monkeypatch):
-    saved = Assignment(
-        id="edit-1", title="Field notes", description="", course="Biology",
-        due_date=None, status="In progress", created_at=datetime.now(timezone.utc),
-        attachment_names=[], draft_json=None,
-    )
-    payload = AssignmentDraft(
-        title="Field notes",
-        sections=[DraftSection(
-            heading="Observations",
-            body="The leaves have serrated edges.",
-            image={"query": "leaf", "url": "data:image/png;base64,YQ==", "caption": "Leaf sample"},
-        )],
-    )
-    persisted = {}
-    monkeypatch.setattr(assignment_routes.assignment_service, "get_assignment", lambda _id: saved)
-    monkeypatch.setattr(
-        assignment_routes.assignment_repository,
-        "save_draft",
-        lambda _id, draft: persisted.update(draft) is None,
-    )
+async def test_student_edits_are_saved_as_the_assignment_draft():
+    item = create_assignment(AssignmentCreate(title="Field notes", course="Biology"))
+    payload = AssignmentDraft(title="Field notes", sections=[DraftSection(heading="Observations", body="The leaves have serrated edges.", image={"query": "leaf", "url": "data:image/png;base64,YQ==", "caption": "Leaf sample"})])
 
-    result = await assignment_routes.assignments_save_draft("edit-1", payload)
+    result = await assignment_routes.assignments_save_draft(item.id, payload)
 
-    assert result.id == "edit-1"
-    assert persisted["sections"][0]["body"] == "The leaves have serrated edges."
-    assert persisted["sections"][0]["image"]["url"] == "data:image/png;base64,YQ=="
+    assert result.draft_json.sections[0].body == "The leaves have serrated edges."
+    assert result.draft_json.sections[0].image.url == "data:image/png;base64,YQ=="
 
 
 @pytest.mark.asyncio
@@ -183,7 +164,7 @@ async def test_image_chart_path_is_embedded_with_caption():
         assert any(paragraph.text == "Student field image" for paragraph in document.paragraphs)
 
         pdf_bytes = await build_pdf(payload)
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as pdf:
             assert any(page.get_images(full=True) for page in pdf)
             assert "Architecture diagram" in "\n".join(page.get_text() for page in pdf)
             assert "Student field image" in "\n".join(page.get_text() for page in pdf)

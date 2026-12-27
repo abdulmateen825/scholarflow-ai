@@ -10,6 +10,8 @@ from app.integrations.google_mcp import google_mcp
 from app.integrations.google_http import google_client
 from app.repositories.assignment_repository import assignment_repository
 from app.services.assignment_service import get_assignment
+from app.services.classroom_service import CLASSROOM_API
+from app.services.ingest_service import material_rows
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +30,15 @@ class GoogleWorkflows:
     async def sync(self):
         bearer_token = await google_mcp.access_token()
         try:
-            records = await self._mcp_classroom_records(bearer_token)
-        except (_ClassroomMcpUnavailable, httpx.HTTPError) as exc:
-            logger.info("Falling back to Google Classroom REST API v1: %s", exc)
-            records = await self._rest_classroom_records(bearer_token)
+            records, skipped = await self._rest_classroom_records(bearer_token)
+        except HTTPException as refused:
+            if refused.status_code == 401:
+                raise
+            logger.info("Classroom REST API refused, trying the MCP server: %s", refused.detail)
+            try:
+                records, skipped = await self._mcp_classroom_records(bearer_token), 0
+            except (_ClassroomMcpUnavailable, httpx.HTTPError):
+                raise refused from None
         imported = updated = 0
         for course, work in records:
             item = self._assignment_from_classroom(course, work)
@@ -39,7 +46,7 @@ class GoogleWorkflows:
                 continue
             if assignment_repository.upsert_classroom(item): imported += 1
             else: updated += 1
-        return {"imported":imported,"updated":updated}
+        return {"imported":imported,"updated":updated,"skipped_courses":skipped}
 
     @staticmethod
     def _mcp_error(payload) -> str | None:
@@ -72,41 +79,41 @@ class GoogleWorkflows:
             records.extend((course, work) for work in work_rows if isinstance(work, dict))
         return records
 
-    async def _rest_classroom_records(self, bearer_token: str) -> list[tuple[dict, dict]]:
-        headers = {"Authorization": f"Bearer {bearer_token}"}
+    @staticmethod
+    async def _pages(client: httpx.AsyncClient, url: str, params: dict, name: str) -> list[dict]:
+        rows, token = [], ""
+        while True:
+            response = await client.get(url, params={**params, "pageSize": 100, **({"pageToken": token} if token else {})})
+            response.raise_for_status()
+            data = response.json()
+            rows += [row for row in data.get(name, []) if isinstance(row, dict)]
+            token = data.get("nextPageToken") or ""
+            if not token:
+                return rows
+
+    async def _rest_classroom_records(self, bearer_token: str) -> tuple[list[tuple[dict, dict]], int]:
+        records, refused = [], 0
         try:
             async with google_client() as client:
-                courses_response = await client.get(
-                    "https://classroom.googleapis.com/v1/courses",
-                    params={"courseStates":"ACTIVE", "pageSize":50}, headers=headers,
-                )
-                courses_response.raise_for_status()
-                course_rows = courses_response.json().get("courses", [])
-                records = []
-                for course in course_rows:
-                    course_id = course.get("id")
-                    if not course_id:
-                        continue
-                    works_response = await client.get(
-                        f"https://classroom.googleapis.com/v1/courses/{quote(str(course_id), safe='')}/courseWork",
-                        params={"courseWorkStates":"PUBLISHED", "pageSize":50}, headers=headers,
-                    )
-                    if works_response.status_code == 403:
-                        raise HTTPException(403, "Google Classroom denied coursework access. Enable classroom.coursework.students.readonly for teacher-created classes, then reconnect Google in Integrations.")
-                    works_response.raise_for_status()
-                    work_rows = works_response.json().get("courseWork", [])
-                    records.extend((course, work) for work in work_rows if isinstance(work, dict))
-                return records
-        except HTTPException:
-            raise
+                client.headers["Authorization"] = f"Bearer {bearer_token}"
+                courses = [course for course in await self._pages(client, f"{CLASSROOM_API}/courses", {"courseStates":"ACTIVE"}, "courses") if course.get("id")]
+                for course in courses:
+                    url = f"{CLASSROOM_API}/courses/{quote(str(course['id']), safe='')}/courseWork"
+                    try:
+                        records.extend((course, work) for work in await self._pages(client, url, {"courseWorkStates":"PUBLISHED"}, "courseWork"))
+                    except httpx.HTTPStatusError as exc:
+                        if exc.response.status_code not in (403, 404):
+                            raise
+                        refused += 1
+            if courses and refused == len(courses):
+                raise HTTPException(403, "Google Classroom denied coursework access. Reconnect Google in Connections and allow every Classroom permission.")
+            return records, refused
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 401:
-                raise HTTPException(401, "Google authorization was rejected. Reconnect Google in Integrations.") from exc
-            if exc.response.status_code == 403:
-                raise HTTPException(403, "Google Classroom course access was denied. Enable classroom.courses.readonly, then reconnect Google in Integrations.") from exc
-            raise HTTPException(502, f"Google Classroom REST API returned HTTP {exc.response.status_code}.") from exc
+            if exc.response.status_code in (401, 403):
+                raise HTTPException(exc.response.status_code, "Google Classroom refused access. Reconnect Google in Connections.") from exc
+            raise HTTPException(502, f"Google Classroom returned HTTP {exc.response.status_code}.") from exc
         except (httpx.HTTPError, ValueError) as exc:
-            raise HTTPException(502, "Google Classroom REST API request failed or returned invalid JSON.") from exc
+            raise HTTPException(502, "Google Classroom did not answer.") from exc
 
     @staticmethod
     def _due_date(work: dict) -> str | None:
@@ -117,7 +124,13 @@ class GoogleWorkflows:
             try: return date.fromisoformat(value[:10]).isoformat()
             except ValueError: return None
         if isinstance(value, dict):
-            try: return date(int(value["year"]), int(value["month"]), int(value["day"])).isoformat()
+            try:
+                day = date(int(value["year"]), int(value["month"]), int(value["day"]))
+                clock = work.get("dueTime", work.get("due_time"))
+                if not isinstance(clock, dict):
+                    return day.isoformat()
+                # Google gives both in UTC. Show the day it falls on where this app runs.
+                return datetime(day.year, day.month, day.day, int(clock.get("hours", 0)), int(clock.get("minutes", 0)), tzinfo=timezone.utc).astimezone().date().isoformat()
             except (KeyError, TypeError, ValueError): return None
         return None
 
@@ -130,23 +143,8 @@ class GoogleWorkflows:
         section = str(course.get("section", "")).strip()
         if section:
             course_name = f"{course_name} - {section}" if course_name else section
-        attachment_names, metadata = [], []
-        if course.get("alternateLink"):
-            metadata.append(f"Course link: {course['alternateLink']}")
-        if work.get("alternateLink"):
-            metadata.append(f"Classroom assignment: {work['alternateLink']}")
-        due_time = work.get("dueTime", work.get("due_time"))
-        if isinstance(due_time, dict) and ("hours" in due_time or "minutes" in due_time):
-            metadata.append(f"Due time: {int(due_time.get('hours', 0)):02d}:{int(due_time.get('minutes', 0)):02d}")
-        for material in work.get("materials", []) or []:
-            drive_wrapper = material.get("driveFile") if isinstance(material, dict) else None
-            drive_file = drive_wrapper.get("driveFile", drive_wrapper) if isinstance(drive_wrapper, dict) else None
-            if not isinstance(drive_file, dict):
-                continue
-            title = str(drive_file.get("title") or drive_file.get("id") or "Google Drive file")
-            link = str(drive_file.get("alternateLink") or "")
-            attachment_names.append(f"{title} ({link})" if link else title)
-            metadata.append(f"Google Drive material: {title}" + (f" ({link})" if link else ""))
+        materials = material_rows(work)
+        attachment_names = [f"{row['name']} ({row['url']})" if row["url"] else row["name"] for row in materials]
         return {
             "id":uuid4().hex, "external_id":external,
             "title":work.get("title") or "Classroom assignment",
@@ -156,7 +154,7 @@ class GoogleWorkflows:
             "classroom_course_id":str(course.get("id") or ""),
             "classroom_coursework_id":external,
             "classroom_link":str(work.get("alternateLink") or ""),
-            "attachment_names":attachment_names, "extracted_text":"\n".join(metadata),
+            "attachment_names":attachment_names, "extracted_text":"", "classroom_materials":materials,
         }
 
     async def files(self, query:str=""):
