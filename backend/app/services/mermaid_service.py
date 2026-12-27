@@ -16,7 +16,7 @@ class MermaidUnavailable(Exception):
 
 
 def clean(code: str) -> str:
-    return re.sub(r"^```(?:mermaid)?\s*\n|\n```\s*$", "", code.strip()).strip()
+    return re.sub(r"^```(?:mermaid)?\s*\n|\n```\s*$", "", code.replace("\u2011", "-").replace("\u202f", " ").strip()).strip()
 
 
 def _parse(code: str) -> dict:

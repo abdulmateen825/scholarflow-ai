@@ -146,6 +146,12 @@ def test_written_text_is_tidied():
     assert tidy("## Method\n\nWe used \\(x\\).\n\n## Detail\nMore 【S2】\n\n## References\n1. Fake", "Method") == "We used $x$.\n\n### Detail\nMore [S2]"
 
 
+def test_figure_placeholders_and_odd_signs_are_removed():
+    text = "The T\u2011cell acts.\n\n*Diagram placeholder: \\[Insert clear flow\u2011chart\\]*\n\n[Insert diagram here]\n\nAdd [your measured values here] below."
+    assert tidy(text, "Cells") == "The T-cell acts.\n\nAdd [your measured values here] below."
+    assert keep_known_citations("A claim[S1]. Two (see [S1]).", {"S1"})[0] == "A claim [S1]. Two (see [S1])."
+
+
 @pytest.mark.parametrize(("brief", "expected"), [("Write 1,500 words", 1500), ("between 800 and 1200 words", 1000), ("no more than 1000 words", 920), ("a 750-word essay", 750), ("Discuss.", 900)])
 def test_length_is_read_from_the_brief(brief, expected):
     assert word_target(brief) == expected

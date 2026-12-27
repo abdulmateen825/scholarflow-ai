@@ -1,5 +1,7 @@
 # ScholarFlow AI — Implementation Report
 
+> This report describes the first version. Drafting, editing, exports and hand-in were rebuilt since then. See [docs/pipeline-audit.md](docs/pipeline-audit.md).
+
 ## 1. Project summary
 
 ScholarFlow AI is a student assignment workspace. The current implementation pairs a React and TypeScript single-page dashboard with a FastAPI backend. Its core local workflow lets a user create and review assignments, record course and due-date details, and attach PDF or DOCX instructions for text extraction. Optional AI analysis, web research, and Google Workspace MCP connectivity are exposed through backend integrations.

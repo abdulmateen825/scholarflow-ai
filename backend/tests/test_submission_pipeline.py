@@ -6,7 +6,7 @@ import pymupdf
 import httpx
 import pytest
 from docx import Document
-from fastapi import Response
+from fastapi import HTTPException
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
@@ -58,7 +58,7 @@ async def test_classroom_submission_attaches_then_turns_in(monkeypatch):
     def handler(request):
         seen.append((request.method, request.url.path))
         if request.method == "GET":
-            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1"}]})
+            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1", "associatedWithDeveloper": True}]})
         return httpx.Response(200, json={})
     _classroom_client(monkeypatch, handler)
     result = await classroom_service.submit_assignment_to_classroom(
@@ -75,7 +75,7 @@ async def test_project_permission_denied_returns_manual_attach_fallback(monkeypa
     def handler(request):
         seen.append(request.url.path)
         if request.method == "GET":
-            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1"}]})
+            return httpx.Response(200, json={"studentSubmissions": [{"id": "submission-1", "associatedWithDeveloper": True}]})
         return httpx.Response(403, json={"error": {"message": "ProjectPermissionDenied: app cannot modify this submission"}})
     _classroom_client(monkeypatch, handler)
     result = await classroom_service.submit_assignment_to_classroom(
@@ -85,6 +85,27 @@ async def test_project_permission_denied_returns_manual_attach_fallback(monkeypa
     assert result["drive_web_link"].endswith("drive-1")
     assert result["classroom_link"].endswith("/work")
     assert not any(path.endswith(":turnIn") for path in seen)
+
+
+async def test_coursework_from_a_teacher_is_never_changed_by_the_app(monkeypatch):
+    seen = []
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(200, json={"studentSubmissions": [{"id": "s1", "state": "CREATED", "alternateLink": "https://classroom.google.com/s1"}]})
+    _classroom_client(monkeypatch, handler)
+    options = await classroom_service.hand_in_options("token", "course-1", "work-1")
+    assert options == {"mode": "manual", "handed_in": False, "classroom_link": "https://classroom.google.com/s1"}
+    result = await classroom_service.submit_assignment_to_classroom("token", "course-1", "work-1", "d1", "https://drive.google.com/d1", "")
+    assert result["status"] == "uploaded_to_drive_manual_attach_required" and result["classroom_link"].endswith("/s1")
+    assert set(seen) == {"GET"}
+
+
+async def test_nothing_is_submitted_without_approval():
+    item = create_assignment(AssignmentCreate(title="Essay"))
+    with pytest.raises(HTTPException, match="Explicit approval"):
+        await assignment_routes.assignments_approve_and_submit(item.id, assignment_routes.ApproveAndSubmitRequest(format="gdoc"))
+    assert (await assignment_routes.assignments_hand_in(item.id))["mode"] == "none"
+
 
 @pytest.mark.asyncio
 async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):

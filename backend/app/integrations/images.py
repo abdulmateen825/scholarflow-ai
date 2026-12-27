@@ -9,6 +9,13 @@ _TIMEOUT = httpx.Timeout(connect=6, read=15, write=10, pool=6)
 _OPEN = re.compile(r"^(cc0|cc[ -]by(-sa)?\b|public domain|pd\b)", re.I)
 
 
+def _caption(photo: dict, query: str) -> str:
+    """Photographers sometimes use the description to advertise, so the plain alt text comes first."""
+    texts = [str(photo.get(name) or "").strip() for name in ("alt_description", "description")]
+    text = next((item for item in texts if item and not re.search(r"https?:|www\.|@|\.(?:com|me)\b|follow|instagram", item, re.I)), query)
+    return " ".join(text.split()).capitalize()[:180]
+
+
 async def search_unsplash(query: str) -> dict | None:
     if not settings.unsplash_access_key:
         return None
@@ -23,7 +30,7 @@ async def search_unsplash(query: str) -> dict | None:
         # Unsplash asks for this call whenever a photo is placed in a document.
         if (photo.get("links") or {}).get("download_location"):
             await client.get(photo["links"]["download_location"])
-    return {"url": photo["urls"]["regular"], "caption": (photo.get("description") or photo.get("alt_description") or query).strip().capitalize()[:180],
+    return {"url": photo["urls"]["regular"], "caption": _caption(photo, query),
             "credit": f"Photo by {photo['user']['name']} on Unsplash", "credit_url": photo["user"]["links"]["html"] + link, "license": "Unsplash License"}
 
 

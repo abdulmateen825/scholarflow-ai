@@ -14,7 +14,9 @@ SNIPPET = 900
 MAX_PER_SECTION = 6
 # Forums, essay mills and social sites are not sources a student can cite.
 EXCLUDED = ["reddit.com", "quora.com", "pinterest.com", "youtube.com", "facebook.com", "x.com", "tiktok.com", "instagram.com",
-            "chegg.com", "coursehero.com", "studocu.com", "brainly.com", "scribd.com", "gradesfixer.com", "ipl.org", "bartleby.com"]
+            "chegg.com", "coursehero.com", "studocu.com", "brainly.com", "scribd.com", "gradesfixer.com", "ipl.org", "bartleby.com", "medium.com", "slideshare.net", "seminarsonly.com", "prezi.com", "quizlet.com", "ukessays.com", "blogspot.com", "wordpress.com", "substack.com", "linkedin.com"]
+# Official and university sites are worth more to a marker than other web pages.
+_OFFICIAL = re.compile(r"(?:\.|^)(?:edu|gov|int|ac\.\w+|edu\.\w+|gov\.\w+|nhs\.uk|nature\.com|britannica\.com)$")
 _TIMEOUT = httpx.Timeout(connect=6, read=20, write=10, pool=6)
 
 
@@ -92,7 +94,7 @@ async def search_openalex(query: str, limit: int = 4) -> list[dict]:
 
 
 async def find_sources(query: str) -> tuple[list[dict], list[str]]:
-    """Up to six sources, academic and web in turn, plus a note for each search that failed."""
+    """Up to six sources, academic work first, plus a note for each search that failed."""
     searches = [("Academic search", search_openalex(query))]
     if settings.tavily_api_key:
         searches.append(("Web search", search_tavily(query)))
@@ -104,5 +106,6 @@ async def find_sources(query: str) -> tuple[list[dict], list[str]]:
             results.append([])
         else:
             results.append(result)
-    mixed = [row[index] for index in range(max(map(len, results), default=0)) for row in results if index < len(row)]
-    return mixed[:MAX_PER_SECTION], notes
+    academic, web = results[0], sorted(results[1], key=lambda item: not _OFFICIAL.search(item.get("container", ""))) if len(results) > 1 else []
+    # At least two places go to the web, where basic facts are explained more plainly than in papers.
+    return [*academic[:MAX_PER_SECTION - min(2, len(web))], *web][:MAX_PER_SECTION], notes

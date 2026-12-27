@@ -16,6 +16,7 @@ function HandedTick() {
   return <Tick on={on} delay={0.2} />
 }
 
+type Way = { mode: 'none' | 'direct' | 'manual'; handed_in: boolean; classroom_link: string }
 type Props = { assignment: Assignment; save: () => Promise<boolean>; onCompleted: () => void }
 const FORMATS: Record<FileFormat, string> = { gdoc: 'Google Doc', docx: 'Word', pdf: 'PDF' }
 
@@ -27,7 +28,18 @@ export function HandIn({ assignment, save: saveDraft, onCompleted }: Props) {
   const [driveLink, setDriveLink] = useState('')
   const [result, setResult] = useState<Result | null>(null)
   const linked = !!assignment.classroom_coursework_id
-  const filed = result?.status === 'submitted'
+  const [way, setWay] = useState<Way | null>(null)
+  const [checked, setChecked] = useState(!linked)
+  const filed = result?.status === 'submitted' || !!way?.handed_in
+  // Google allows direct hand-in only for coursework this app created, so ask before offering it.
+  useEffect(() => {
+    if (!linked) return
+    let current = true
+    api<Way>(`/assignments/${assignment.id}/hand-in`).then(next => { if (current) setWay(next) }, () => undefined).finally(() => { if (current) setChecked(true) })
+    return () => { current = false }
+  }, [assignment.id, linked])
+  const manual = linked && checked && !filed && way?.mode !== 'direct'
+  const classroomLink = result?.classroom_link || way?.classroom_link || assignment.classroom_link || ''
 
   const run = async (kind: 'docx' | 'pdf' | 'drive' | 'submit', action: () => Promise<void>) => {
     setBusy(kind)
@@ -68,9 +80,8 @@ export function HandIn({ assignment, save: saveDraft, onCompleted }: Props) {
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={result?.status ?? 'ready'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} role="status">
             {filed ? <><h2>Handed in</h2><p>Google Classroom has your work. You can still open it there or save another copy below.</p></>
-              : result ? <><h2>One step left in Classroom</h2><p>Your file is saved in Drive, but Google does not let ScholarFlow attach it to this assignment. Open the assignment in Classroom, attach the file and turn it in there.</p></>
               : <><h2>Choose what to send</h2><p>Every file has your headings, tables, pictures, diagrams, formulas and reference list.</p></>}
-            {result?.classroom_link && <p><a className="text-link" href={result.classroom_link} target="_blank" rel="noreferrer">Open in Classroom <Icon name="external" size={16} /></a></p>}
+            {filed && classroomLink && <p><a className="text-link" href={classroomLink} target="_blank" rel="noreferrer">Open in Classroom <Icon name="external" size={16} /></a></p>}
           </motion.div>
         </AnimatePresence>
         <ul className="ways">
@@ -81,8 +92,20 @@ export function HandIn({ assignment, save: saveDraft, onCompleted }: Props) {
         </div>
         <ul className="ways">
           <li><div><b>Google Drive</b><small>{driveLink ? <a className="text-link" href={driveLink} target="_blank" rel="noreferrer">Open the saved file <Icon name="external" size={16} /></a> : 'Goes to a folder named ScholarFlow AI.'}</small></div><Button busy={busy === 'drive'} disabled={!!busy} onClick={() => void drive()}>{format === 'gdoc' ? 'Make a Google Doc' : 'Save to Drive'}</Button></li>
-          <li><div><b>Google Classroom</b><small>{linked ? 'You approve it once more before it is turned in.' : 'Only available for assignments imported from Classroom.'}</small></div><Button tone="primary" disabled={!linked || !!busy || filed} onClick={() => setReview(true)}>{filed ? 'Handed in' : 'Review and hand in'}</Button></li>
+          {!manual && <li><div><b>Google Classroom</b><small>{linked ? 'You approve it once more before it is turned in.' : 'Only available for assignments imported from Classroom.'}</small></div><Button tone="primary" busy={!checked} disabled={!linked || !!busy || filed} onClick={() => setReview(true)}>{filed ? 'Handed in' : !checked ? 'Checking Classroom' : 'Review and hand in'}</Button></li>}
         </ul>
+        {manual && (
+          <section className="by-hand" aria-labelledby="by-hand">
+            <h3 id="by-hand">Hand it in through Google Classroom</h3>
+            <p>{way ? 'Google only lets the app that created an assignment attach work to it, so your teacher\u2019s assignments are handed in from Classroom itself.' : 'ScholarFlow could not check this assignment in Classroom, so hand it in from there.'}</p>
+            <ol>
+              <li><span><b>Save your work to Drive</b><small>{driveLink ? 'Done. It is in your ScholarFlow AI folder.' : 'Use the button above. It goes to your ScholarFlow AI folder.'}</small></span>{driveLink && <Icon name="check" />}</li>
+              <li><span><b>Open the assignment</b><small>It opens in Google Classroom.</small></span>{classroomLink && <a className="btn btn-primary" href={classroomLink} target="_blank" rel="noreferrer">Open in Classroom <Icon name="external" /></a>}</li>
+              <li><span><b>Attach your file</b><small>Under Your work, choose Add or create, then Google Drive, and pick {assignment.title}.</small></span></li>
+              <li><span><b>Turn it in</b><small>Choose Turn in, then come back and mark it as finished here.</small></span><Button disabled={assignment.status === 'Completed'} onClick={onCompleted}>{assignment.status === 'Completed' ? 'Marked as finished' : 'I turned it in'}</Button></li>
+            </ol>
+          </section>
+        )}
       </div>
       <Modal open={review} onClose={() => { if (busy !== 'submit') setReview(false) }} title="Hand in this assignment?">
         <dl className="facts">

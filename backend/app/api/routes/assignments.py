@@ -7,7 +7,7 @@ from app.services.draft_service import draft_assignment_record
 from app.repositories.assignment_repository import assignment_repository
 from app.services.export_service import export_document, export_draft
 from app.services.drive_upload_service import upload_file_to_drive
-from app.services.classroom_service import submit_assignment_to_classroom
+from app.services.classroom_service import hand_in_options, submit_assignment_to_classroom
 from app.integrations.google_mcp import google_mcp
 from app.repositories.google_token_repository import google_token_repository
 from app.documents.legacy import draft_to_document
@@ -157,6 +157,16 @@ async def assignments_save_to_drive(assignment_id: str, request: SaveToDriveRequ
     item = assignment_service.get_assignment(assignment_id)
     result = await _save_to_drive(item, request)
     return {"status": "saved_to_drive", **result, "drive_web_link": result.get("web_view_link", ""), "format": request.format, "version": request.version}
+
+
+@router.get("/{assignment_id}/hand-in")
+async def assignments_hand_in(assignment_id: str):
+    """Whether Classroom lets this app hand the work in, or the student has to attach it there."""
+    item = assignment_service.get_assignment(assignment_id)
+    if not item.classroom_course_id or not item.classroom_coursework_id:
+        return {"mode": "none", "handed_in": False, "classroom_link": ""}
+    options = await hand_in_options(await google_mcp.access_token(), item.classroom_course_id, item.classroom_coursework_id)
+    return {**options, "classroom_link": options["classroom_link"] or item.classroom_link or ""}
 
 
 @router.post("/{assignment_id}/approve-and-submit")

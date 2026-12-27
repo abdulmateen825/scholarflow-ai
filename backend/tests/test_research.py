@@ -27,6 +27,21 @@ async def test_one_failed_search_leaves_a_note_and_keeps_the_other(monkeypatch):
     assert len(found) == 1 and "Web search did not answer" in notes[0]
 
 
+async def test_academic_and_official_sources_come_first(monkeypatch):
+    async def works(_query): return [{"title": f"Paper {number}", "container": "Journal"} for number in range(5)]
+    async def web(_query): return [{"title": "Blog", "container": "someblog.com"}, {"title": "Health agency", "container": "cdc.gov"}]
+    monkeypatch.setattr(research.settings, "tavily_api_key", "key")
+    monkeypatch.setattr(research, "search_openalex", works)
+    monkeypatch.setattr(research, "search_tavily", web)
+    found, _ = await research.find_sources("vaccines")
+    assert [item["title"] for item in found] == ["Paper 0", "Paper 1", "Paper 2", "Paper 3", "Health agency", "Blog"]
+
+
+def test_adverts_never_become_captions():
+    photo = {"description": "Follow me on instagram @someone, paypal.me/x", "alt_description": "white and blue syringe"}
+    assert images._caption(photo, "vaccine") == "White and blue syringe" and images._caption({"description": photo["description"]}, "vaccine") == "Vaccine"
+
+
 async def test_commons_keeps_only_open_licences_with_credit(monkeypatch):
     def page(index, licence): return {"index": index, "title": f"File:Map {index}.jpg", "imageinfo": [{"url": f"https://upload.example/{index}.jpg", "mime": "image/jpeg", "width": 900, "descriptionurl": "https://commons.example", "extmetadata": {"LicenseShortName": {"value": licence}, "Artist": {"value": "<b>A. Mapper</b>"}}}]}
     transport = httpx.MockTransport(lambda _request: httpx.Response(200, json={"query": {"pages": {"1": page(1, "Fair use"), "2": page(2, "CC BY-SA 4.0")}}}))

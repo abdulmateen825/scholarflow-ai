@@ -4,6 +4,21 @@ Date: 28 December 2026. Code read: commit `a734422` plus the uncommitted fronten
 
 **How findings were checked.** "Reproduced" means I ran the project's own code against a throwaway database with outside services stubbed. "Read" means it follows from the code but was not run. No real Groq, Tavily, Unsplash, Classroom or Drive call was made.
 
+## Status after the rebuild
+
+Phases 1 to 4 are built on the branch `feature/pipeline-v2`. The rest of this document describes the code **before** the rebuild and the plan, and is kept as the record of why things changed.
+
+| Phase | Result |
+|---|---|
+| 1. Agent | Typed steps, one LLM helper with pacing, retries and a fallback provider, a call limit per run, saved checkpoints with resume, live progress |
+| 2. Diagrams | Eight Mermaid types, checked by Mermaid's parser on the server and drawn in strict mode in the browser. PDF exports keep vectors, and Word gets a 3x PNG |
+| 3. Editor | Tiptap page with citations, formulas, diagrams, pictures, tables, autosave, versions, single-section rewrites and exports through Pandoc and Typst |
+| 4. Hand-in | `associatedWithDeveloper` decides between direct hand-in after approval and numbered steps in Classroom |
+
+Two choices differ from the plan. References are formatted by Pandoc on the server, so `citation-js` is not used. Matplotlib stays only to draw charts in drafts made before the rebuild.
+
+What Google still has to verify is listed under [Google verification](#google-verification).
+
 ## Summary
 
 The agent runs, but it loses work and writes weak drafts for structural reasons:
