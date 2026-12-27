@@ -10,6 +10,7 @@ from app.documents.legacy import document_to_draft, draft_to_document
 from app.documents.read import cited_ids, walk, word_count
 from app.repositories.assignment_repository import assignment_repository
 from app.repositories.source_repository import source_repository
+from app.services.picture_service import is_upload
 
 SNAPSHOT_EVERY = timedelta(minutes=10)
 KEEP_VERSIONS = 40
@@ -86,7 +87,7 @@ def check(content: dict) -> None:
         raise HTTPException(413, "This document is too large. Remove or shrink some pictures.")
     for node in walk(content):
         source = str((node.get("attrs") or {}).get("src") or "")
-        if source and not source.startswith(("https://", "http://localhost", "http://127.0.0.1", "data:image/")):
+        if source and not source.startswith(("https://", "data:image/")) and not is_upload(source):
             raise HTTPException(422, "Pictures must be uploaded or come from a secure web address.")
 
 
@@ -116,9 +117,37 @@ def replace(assignment_id: str, content: dict, reason: str, **values) -> dict:
     return public(assignment_id, _write(assignment_id, content, reason=reason, author=author, **values))
 
 
-def outline(assignment_id: str) -> list[dict]:
+def snapshot(assignment_id: str, reason: str) -> dict:
+    """Keeps the current text as a version and returns the stored row."""
     row = _row(assignment_id)
-    return row["outline"] if row else []
+    if not row:
+        raise HTTPException(409, "Save a draft first.")
+    with connection() as db:
+        _add_version(db, assignment_id, row, reason)
+    return row
+
+
+def set_review(assignment_id: str, section_id: str, issues: list[dict]) -> dict:
+    """Changes the notes beside one section. The text itself is untouched, so its revision stays the same."""
+    row = _row(assignment_id)
+    if not row:
+        raise HTTPException(404, "This draft no longer exists.")
+    review = {key: value for key, value in row["review"].items() if key != section_id}
+    if issues:
+        review[section_id] = {**row["review"].get(section_id, {}), "issues": issues}
+    with connection() as db:
+        db.execute("UPDATE documents SET review=? WHERE assignment_id=?", (json.dumps(review, ensure_ascii=False), assignment_id))
+    return review
+
+
+def clear_notes(assignment_id: str) -> None:
+    with connection() as db:
+        db.execute("UPDATE documents SET notes='[]' WHERE assignment_id=?", (assignment_id,))
+
+
+def polish_in_place(assignment_id: str, content: dict) -> dict:
+    row = _row(assignment_id)
+    return replace(assignment_id, content, "Before polishing", citation_style=row["citation_style"], **{name: row[name] for name in ("review", "notes", "outline")})
 
 
 def versions(assignment_id: str) -> list[dict]:

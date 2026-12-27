@@ -17,7 +17,7 @@ function describe(services: Services) {
   const reach = (name: string) => services.integrations.some(item => item.name === name && item.available)
   return [
     { name: 'Drafting', on: services.groq.configured, yes: 'Reads briefs and writes first drafts.', no: 'Add a Groq or Gemini key on the server to draft with AI. You can still write drafts yourself.' },
-    { name: 'Polishing', on: services.humanizer.configured, yes: 'Adjusts the tone of a finished draft.', no: 'Polishing is turned off on this server.' },
+    { name: 'Polishing', on: services.humanizer.configured, yes: 'Improves the wording of a draft inside the editor.', no: 'Polishing is turned off on this server.' },
     { name: 'Academic search', on: true, yes: services.tavily.configured ? 'Finds academic papers and web pages to cite.' : 'Finds academic papers to cite. Add a Tavily key on the server to include web pages.', no: '' },
     { name: 'Classroom import', on: true, yes: reach('Google Classroom') ? 'Imports coursework and due dates.' : 'Imports coursework through the standard Classroom connection.', no: '' },
     { name: 'Drive file search', on: reach('Google Drive'), yes: 'Finds and attaches files from your Drive.', no: 'Drive search is not answering for this account. Upload files from your computer instead.' },

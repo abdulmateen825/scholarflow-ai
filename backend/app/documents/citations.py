@@ -14,6 +14,11 @@ def style_path(style: str) -> Path:
     return STYLES / f"{style if style in {'apa', 'mla', 'harvard'} else 'apa'}.csl"
 
 
+def language(style: str) -> dict:
+    """Harvard is a British style, so its dates and quotation marks are too."""
+    return {"lang": to_meta("en-GB" if style == "harvard" else "en-US")}
+
+
 def _name(value: str) -> dict:
     parts = value.replace(".", ". ").split()
     if "," in value:
@@ -46,7 +51,7 @@ def csl_items(sources: list[dict]) -> list[dict]:
 @lru_cache(maxsize=128)
 def _format(items_json: str, style: str) -> str:
     items = json.loads(items_json)
-    ast = {"pandoc-api-version": api_version(), "meta": {"references": to_meta(items)}, "blocks": [
+    ast = {"pandoc-api-version": api_version(), "meta": {"references": to_meta(items), **language(style)}, "blocks": [
         {"t": "Para", "c": [{"t": "Cite", "c": [[{"citationId": item["id"], "citationPrefix": [], "citationSuffix": [], "citationMode": {"t": "NormalCitation"}, "citationNoteNum": index, "citationHash": 0}], []]}]}
         for index, item in enumerate(items, 1)]}
     output = json.loads(pypandoc.convert_text(json.dumps(ast), "json", format="json", extra_args=["--citeproc", f"--csl={style_path(style)}"]))

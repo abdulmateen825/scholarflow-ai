@@ -25,6 +25,16 @@ const PATHS = {
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1',
   clock: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8v4.500l3 1.500',
   circle: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z',
+  undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-4',
+  redo: 'M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h4',
+  bullets: 'M9 6h11M9 12h11M9 18h11M4.500 6h.01M4.500 12h.01M4.500 18h.01',
+  numbers: 'M10 6h10M10 12h10M10 18h10M4 4.500l1.500-.5v4M4 14.500h2.500L4 18.500h2.500',
+  quote: 'M5 17h3l2-5V7H4v5h3zM14 17h3l2-5V7h-6v5h3z',
+  cite: 'M8 4H5v16h3M16 4h3v16h-3M9.500 12h5',
+  table: 'M4 5h16v14H4zM4 10h16M4 14.500h16M12 5v14',
+  diagram: 'M8 3h8v5H8zM3 16h7v5H3zM14 16h7v5h-7zM12 8v4M6.500 16v-4h11v4',
+  rule: 'M4 12h16M8 6h8M8 18h8',
+  maths: 'M4 13h2.500l3 6L13 5h7M15 11l5 6M20 11l-5 6',
   external: 'M13 5h6v6M19 5l-9 9M17 14v5H5V7h5',
 } as const
 
@@ -128,7 +138,7 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
   )
 }
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Modal({ open, onClose, title, wide = false, children }: { open: boolean; onClose: () => void; title: string; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
   useEffect(() => {
@@ -137,7 +147,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
     if (!open && dialog?.open) dialog.close()
   }, [open])
   return (
-    <dialog ref={ref} className="modal" aria-labelledby={id}
+    <dialog ref={ref} className={wide ? 'modal modal-wide' : 'modal'} aria-labelledby={id}
       onCancel={event => { event.preventDefault(); onClose() }}
       onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
       {open && (
@@ -180,24 +190,5 @@ export function FeedbackHost() {
         </AnimatePresence>
       </div>
     </>
-  )
-}
-
-/** A page that keeps writing itself while a long request is running. */
-export function WritingSheet({ title, detail, seconds }: { title: string; detail: string; seconds: number }) {
-  const lines = [62, 96, 91, 98, 70, 0, 48, 94, 97, 83]
-  return (
-    <div className="card writing" role="status">
-      <div className="writing-page" aria-hidden="true">
-        {lines.map((width, index) => (
-          <span key={index} style={{ width: `${width}%`, animationDelay: `${index * 0.42}s` }} className={index === 0 || index === 6 ? 'is-heading' : ''} />
-        ))}
-      </div>
-      <div>
-        <h2>{title}</h2>
-        <p>{detail}</p>
-        <p className="writing-time" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} so far</p>
-      </div>
-    </div>
   )
 }

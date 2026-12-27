@@ -1,7 +1,7 @@
 import { Bar, Doughnut, Line, Pie } from 'react-chartjs-2'
 import { ArcElement, BarElement, CategoryScale, Chart, Legend, LinearScale, LineElement, PointElement, Tooltip } from 'chart.js'
 import { token } from '../lib/theme'
-import type { DraftChart, DraftSection } from '../lib/types'
+import type { DraftChart } from '../lib/types'
 
 Chart.register(ArcElement, BarElement, CategoryScale, LinearScale, LineElement, PointElement, Tooltip, Legend)
 Chart.defaults.font.family = "'Atkinson Hyperlegible', system-ui, sans-serif"
@@ -58,14 +58,4 @@ export function ChartFigure({ chart }: { chart: DraftChart }) {
   }
   if (!source) return null
   return <figure className="figure"><img src={source} alt={title} onError={hide} /><figcaption>{title}</figcaption></figure>
-}
-
-/** The chart and image that belong to one section of a draft. */
-export function SectionFigures({ section }: { section: DraftSection }) {
-  return (
-    <>
-      {section.chart && <ChartFigure chart={section.chart} />}
-      {section.image?.url && <figure className="figure"><img src={section.image.url} alt={section.image.caption || 'Figure'} onError={hide} /><figcaption>{section.image.caption}</figcaption></figure>}
-    </>
-  )
 }

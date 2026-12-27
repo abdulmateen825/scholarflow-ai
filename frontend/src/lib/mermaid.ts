@@ -53,7 +53,9 @@ export function draw(code: string): Promise<string> {
     const mermaid = await load().catch(() => { throw new Error('The diagram tool did not load. Check your connection and try again.') })
     try {
       await mermaid.parse(source)
-      const { svg } = await mermaid.render(`diagram-${++count}`, source)
+      const result = await mermaid.render(`diagram-${++count}`, source)
+      // The frame around the drawing carries its name for screen readers.
+      const svg = result.svg.replace('<svg ', '<svg aria-hidden="true" ').replace(/ role="[^"]*"/, '')
       if (drawn.size > 100) drawn.clear()
       drawn.set(source, svg)
       return svg

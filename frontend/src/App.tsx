@@ -26,8 +26,9 @@ function screenFor(path: string) {
   if (path === '/app/assignments/new') return <NewAssignment />
   if (path === '/app/notes') return <Notes />
   if (path === '/app/connections') return <Connections />
+  // Polishing is part of the draft now, so its old address opens the draft.
   const match = path.match(/^\/app\/assignments\/([\w-]+)(?:\/(draft|polish|hand-in))?$/)
-  if (match) return <AssignmentPage key={match[1]} id={match[1]} step={(match[2] ?? 'brief') as 'brief' | 'draft' | 'polish' | 'hand-in'} />
+  if (match) return <AssignmentPage key={match[1]} id={match[1]} step={match[2] === 'hand-in' ? 'hand-in' : match[2] ? 'draft' : 'brief'} />
   return null
 }
 

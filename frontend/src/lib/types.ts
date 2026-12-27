@@ -53,5 +53,4 @@ export type Account = {
 
 export type Note = { id: string; content: string; category: string; updated_at: string }
 
-export type DraftVersion = 'original' | 'humanized'
-export type FileFormat = 'docx' | 'pdf'
+export type FileFormat = 'gdoc' | 'docx' | 'pdf'

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
 import { api, json, messageOf } from '../lib/api'
 import { notify } from '../lib/feedback'
-import type { AssignmentDraft } from '../lib/types'
+import type { DraftDocument } from '../lib/documents'
 import { Button } from './ui'
 
 const TONES = [
@@ -12,7 +12,7 @@ const TONES = [
 ] as const
 
 type Metrics = { burstiness_score: number; opener_diversity_score: number; avg_sentence_length: number; filler_phrases_found: string[] }
-type Result = { configured: boolean; refined_draft: AssignmentDraft | null; before_metrics: Metrics; after_metrics: Metrics; message: string }
+type Result = { document: DraftDocument; changed: number; paragraphs: number; before: Metrics; after: Metrics }
 
 const ROWS: { name: string; read: (metrics: Metrics) => string }[] = [
   { name: 'Words per sentence', read: metrics => metrics.avg_sentence_length.toFixed(0) },
@@ -21,9 +21,9 @@ const ROWS: { name: string; read: (metrics: Metrics) => string }[] = [
   { name: 'Stock phrases', read: metrics => String(metrics.filler_phrases_found.length) },
 ]
 
-type Props = { assignmentId: string; again: boolean; onBusy: (busy: boolean) => void; onPolished: () => Promise<void> }
+type Props = { assignmentId: string; disabled: boolean; before: () => Promise<boolean>; onBusy: (busy: boolean) => void; onPolished: (next: DraftDocument) => void }
 
-export function PolishPanel({ assignmentId, again, onBusy, onPolished }: Props) {
+export function PolishPanel({ assignmentId, disabled, before, onBusy, onPolished }: Props) {
   const [ready, setReady] = useState<boolean | null>(null)
   const [tone, setTone] = useState<(typeof TONES)[number]['value']>('natural_student')
   const [sample, setSample] = useState('')
@@ -39,14 +39,11 @@ export function PolishPanel({ assignmentId, again, onBusy, onPolished }: Props) 
     setBusy(true)
     onBusy(true)
     try {
-      const next = await api<Result>('/humanizer/refine', json('POST', {
-        assignment_id: assignmentId, tone, style_sample: sample.trim() || null, personal_notes: notes.trim() || null, save_to_assignment: true,
-      }), 120_000)
-      if (next.configured) {
-        setResult(next)
-        await onPolished()
-        notify.done('Polished version saved. Your original draft is unchanged.')
-      } else notify.error('The draft could not be polished this time. Your original is unchanged.')
+      if (!(await before())) throw new Error('Your draft has to be saved first. Try again once it is.')
+      const next = await api<Result>(`/assignments/${assignmentId}/document/polish`, json('POST', { tone, style_sample: sample.trim() || null, personal_notes: notes.trim() || null }), 240_000)
+      setResult(next)
+      onPolished(next.document)
+      notify.done(next.changed ? `${next.changed} of ${next.paragraphs} paragraphs reworded. The earlier wording is in Versions.` : 'Nothing was changed.')
     } catch (error) {
       notify.error(messageOf(error))
     } finally {
@@ -56,9 +53,9 @@ export function PolishPanel({ assignmentId, again, onBusy, onPolished }: Props) 
   }
 
   return (
-    <section className="margin-block">
-      <h2>{again ? 'Polish again' : 'Polish the draft'}</h2>
-      <p>Rewrites the wording of your saved draft. Citations, numbers and key terms are kept as they are.</p>
+    <details className="margin-block margin-fold">
+      <summary>Polish the wording</summary>
+      <p>Rewords the draft in place. Citations, numbers and key terms stay as they are, and the earlier wording is kept in Versions.</p>
       <fieldset className="tones">
         <legend>Tone</legend>
         {TONES.map(option => (
@@ -73,15 +70,15 @@ export function PolishPanel({ assignmentId, again, onBusy, onPolished }: Props) 
         <label className="field"><span>A paragraph you wrote</span><textarea rows={4} maxLength={1500} value={sample} onChange={event => setSample(event.target.value)} /></label>
         <label className="field"><span>Class notes to work in</span><textarea rows={4} maxLength={3000} value={notes} onChange={event => setNotes(event.target.value)} /></label>
       </details>
-      <Button tone="primary" busy={busy} disabled={!ready} onClick={() => void polish()}>{busy ? 'Polishing' : again ? 'Polish again' : 'Polish draft'}</Button>
+      <Button busy={busy} disabled={!ready || disabled} onClick={() => void polish()}>{busy ? 'Polishing' : 'Polish draft'}</Button>
       {ready === false && <p className="hint">Polishing is not available on this server right now.</p>}
       {result && (
         <motion.table className="metrics" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
           <caption>What changed</caption>
           <thead><tr><th scope="col">Measure</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-          <tbody>{ROWS.map(row => <tr key={row.name}><th scope="row">{row.name}</th><td>{row.read(result.before_metrics)}</td><td>{row.read(result.after_metrics)}</td></tr>)}</tbody>
+          <tbody>{ROWS.map(row => <tr key={row.name}><th scope="row">{row.name}</th><td>{row.read(result.before)}</td><td>{row.read(result.after)}</td></tr>)}</tbody>
         </motion.table>
       )}
-    </section>
+    </details>
   )
 }

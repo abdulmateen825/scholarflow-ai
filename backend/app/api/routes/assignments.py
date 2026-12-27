@@ -5,7 +5,7 @@ from app.schemas.assignment import Assignment, AssignmentCreate, AssignmentDraft
 from app.services import assignment_service
 from app.services.draft_service import draft_assignment_record
 from app.repositories.assignment_repository import assignment_repository
-from app.services.export_service import build_docx, build_pdf
+from app.services.export_service import export_document, export_draft
 from app.services.drive_upload_service import upload_file_to_drive
 from app.services.classroom_service import submit_assignment_to_classroom
 from app.integrations.google_mcp import google_mcp
@@ -13,7 +13,7 @@ from app.repositories.google_token_repository import google_token_repository
 from app.documents.legacy import draft_to_document
 from app.documents.read import walk
 from app.repositories.source_repository import source_repository
-from app.services import document_service
+from app.services import document_service, picture_service
 from app.services.profile_service import google_author_name
 import re
 
@@ -28,7 +28,7 @@ class StatusRequest(BaseModel):
 
 
 class SaveToDriveRequest(BaseModel):
-    format: Literal["docx", "pdf"] = "docx"
+    format: Literal["docx", "pdf", "gdoc"] = "docx"
     version: Literal["humanized", "original"] = "original"
 
 
@@ -47,25 +47,35 @@ def _require_submission_scopes() -> None:
         raise HTTPException(403, "Reconnect Google in Integrations and authorize both drive.file and classroom.coursework.me scopes before saving or submitting.")
 
 
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+GOOGLE_DOC_MIME = "application/vnd.google-apps.document"
+
+
 async def _export_assignment(item, request: SaveToDriveRequest) -> tuple[bytes, str, str]:
-    selected_draft = item.humanized_draft_json if request.version == "humanized" else item.draft_json
-    if not selected_draft:
-        raise HTTPException(409, "The selected draft version is not available")
-    if hasattr(selected_draft, "model_dump"):
-        selected_draft = selected_draft.model_dump(mode="json")
+    """The last saved text. A Google Doc starts as the Word file, which Drive converts."""
+    profile_name = str((google_token_repository.get() or {}).get("profile_name") or "").strip()
+    details = " | ".join(filter(None, [item.course, f"Due {item.due_date:%d %B %Y}" if item.due_date else ""]))
+    target = "pdf" if request.format == "pdf" else "docx"
+    if request.version == "humanized":
+        if not item.humanized_draft_json:
+            raise HTTPException(409, "The selected draft version is not available")
+        draft = item.humanized_draft_json.model_dump(mode="json")
+        draft["title"] = draft.get("title") or item.title
+        data = await export_draft(draft, target, author=draft.get("author") or profile_name or await google_author_name(), details=details)
     else:
-        selected_draft = dict(selected_draft)
-    profile = google_token_repository.get() or {}
-    profile_name = str(profile.get("profile_name") or "").strip()
-    if not profile_name:
-        profile_name = await google_author_name()
-    selected_draft["author"] = str(selected_draft.get("author") or profile_name or "").strip()
-    payload = item.model_dump(mode="json")
-    payload["draft_json"] = selected_draft
-    payload["author"] = selected_draft["author"]
-    if request.format == "pdf":
-        return await build_pdf(payload), "application/pdf", "pdf"
-    return await build_docx(payload), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"
+        saved = document_service.load(item.id)
+        if not saved:
+            raise HTTPException(409, "The selected draft version is not available")
+        data = await export_document(saved["content"], saved["sources"], saved["citation_style"], target, author=saved["author"] or profile_name or await google_author_name(), details=details)
+    return (data, "application/pdf", "pdf") if target == "pdf" else (data, DOCX_MIME, "docx")
+
+
+async def _save_to_drive(item, request: SaveToDriveRequest) -> dict:
+    content, mime_type, extension = await _export_assignment(item, request)
+    access_token = await google_mcp.access_token()
+    if request.format == "gdoc":
+        return await upload_file_to_drive(access_token, item.title, content, mime_type, convert_to=GOOGLE_DOC_MIME)
+    return await upload_file_to_drive(access_token, _export_filename(item.title, extension), content, mime_type)
 
 
 @router.get("/", response_model=list[Assignment])
@@ -126,6 +136,7 @@ async def assignments_delete(assignment_id: str):
     from app.repositories.assignment_repository import assignment_repository
     if not assignment_repository.delete(assignment_id):
         raise HTTPException(404, "Assignment not found")
+    picture_service.delete_uploads(assignment_id)
 
 @router.get("/{assignment_id}/export/docx")
 async def assignments_export_docx(assignment_id: str, version: str = Query("original", pattern="^(original|polished)$")):
@@ -144,9 +155,7 @@ async def assignments_export_pdf(assignment_id: str, version: str = Query("origi
 async def assignments_save_to_drive(assignment_id: str, request: SaveToDriveRequest):
     _require_submission_scopes()
     item = assignment_service.get_assignment(assignment_id)
-    content, mime_type, extension = await _export_assignment(item, request)
-    access_token = await google_mcp.access_token()
-    result = await upload_file_to_drive(access_token, _export_filename(item.title, extension), content, mime_type)
+    result = await _save_to_drive(item, request)
     return {"status": "saved_to_drive", **result, "drive_web_link": result.get("web_view_link", ""), "format": request.format, "version": request.version}
 
 
@@ -158,9 +167,8 @@ async def assignments_approve_and_submit(assignment_id: str, request: ApproveAnd
     item = assignment_service.get_assignment(assignment_id)
     if not item.classroom_course_id or not item.classroom_coursework_id:
         raise HTTPException(409, "This assignment is not linked to Google Classroom coursework and cannot be submitted automatically.")
-    content, mime_type, extension = await _export_assignment(item, request)
+    uploaded = await _save_to_drive(item, request)
     access_token = await google_mcp.access_token()
-    uploaded = await upload_file_to_drive(access_token, _export_filename(item.title, extension), content, mime_type)
     result = await submit_assignment_to_classroom(
         access_token,
         item.classroom_course_id,

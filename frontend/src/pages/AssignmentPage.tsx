@@ -1,37 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { DraftEditor } from '../components/DraftEditor'
 import { DriveDialog } from '../components/DriveDialog'
 import { FileDrop } from '../components/FileDrop'
 import { HandIn } from '../components/HandIn'
-import { Paper } from '../components/Paper'
-import { PolishPanel } from '../components/PolishPanel'
 import { Requirements } from '../components/Requirements'
 import { RunProgress, RunStopped } from '../components/RunProgress'
-import { Button, DueMark, Icon, WritingSheet } from '../components/ui'
+import { Button, DueMark, Icon } from '../components/ui'
+import { DraftPage } from '../editor/DraftPage'
+import type { DraftHandle } from '../editor/DraftPage'
 import { api, filesBody, json, messageOf } from '../lib/api'
+import { blankDocument, documentPath, STYLES } from '../lib/documents'
+import type { DraftDocument } from '../lib/documents'
 import { ask, notify } from '../lib/feedback'
 import { linkTo, navigate, setLeaveGuard } from '../lib/router'
 import { useRun } from '../lib/runs'
 import type { CitationStyle } from '../lib/runs'
-import type { Assignment, AssignmentDraft, AssignmentStatus } from '../lib/types'
+import type { Assignment, AssignmentStatus } from '../lib/types'
 import { useWorkspace } from '../lib/workspace'
 
-type Step = 'brief' | 'draft' | 'polish' | 'hand-in'
+type Step = 'brief' | 'draft' | 'hand-in'
 const STEPS: { key: Step; label: string }[] = [
-  { key: 'brief', label: 'Brief' }, { key: 'draft', label: 'Draft' }, { key: 'polish', label: 'Polish' }, { key: 'hand-in', label: 'Hand in' },
+  { key: 'brief', label: 'Brief' }, { key: 'draft', label: 'Draft' }, { key: 'hand-in', label: 'Hand in' },
 ]
-
-function useSeconds(running: boolean) {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    if (!running) return
-    const started = Date.now()
-    const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000)
-    return () => { window.clearInterval(timer); setSeconds(0) }
-  }, [running])
-  return seconds
-}
 
 function Attachment({ name }: { name: string }) {
   const link = name.match(/^(.*) \((https?:\/\/.+)\)$/)
@@ -61,14 +51,14 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
   const { put, drop } = useWorkspace()
   const [item, setItem] = useState<Assignment | null>(null)
   const [error, setError] = useState('')
-  const [started, setStarted] = useState<AssignmentDraft | null>(null)
-  const [revision, setRevision] = useState(0)
+  const [draft, setDraft] = useState<DraftDocument | null>()
+  const [copy, setCopy] = useState(0)
   const [request, setRequest] = useState('')
   const [style, setStyle] = useState<CitationStyle>('apa')
-  const [job, setJob] = useState<'' | 'analyze' | 'draft' | 'polish' | 'upload'>('')
-  const [dirty, setDirty] = useState(false)
+  const [job, setJob] = useState<'' | 'analyze' | 'draft' | 'upload'>('')
+  const [pending, setPending] = useState(false)
   const [driveOpen, setDriveOpen] = useState(false)
-  const seconds = useSeconds(job === 'polish')
+  const page = useRef<DraftHandle>(null)
   const alive = useRef(true)
 
   const accept = useCallback((next: Assignment) => { if (alive.current) setItem(next); put(next) }, [put])
@@ -76,28 +66,29 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
     () => api<Assignment>(`/assignments/${id}`).then(next => { accept(next); setError('') }).catch(failure => setError(messageOf(failure))),
     [accept, id],
   )
+  const loadDraft = useCallback(
+    () => api<DraftDocument | null>(documentPath(id)).then(next => { if (alive.current) { setDraft(next); setPending(false); setCopy(value => value + 1) } }).catch(failure => setError(messageOf(failure))),
+    [id],
+  )
   const drafted = useCallback(() => {
-    void load().then(() => { setStarted(null); setDirty(false); setRevision(value => value + 1) })
-    notify.done('Draft ready. Read it through before you use it.')
-  }, [load])
+    void Promise.all([load(), loadDraft()]).then(() => notify.done('Draft ready. Read it through before you use it.'))
+  }, [load, loadDraft])
   const { run: draftRun, start, resume } = useRun(id, drafted)
-  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false } }, [load])
+  useEffect(() => { alive.current = true; void load(); void loadDraft(); return () => { alive.current = false } }, [load, loadDraft])
 
   useEffect(() => {
-    if (!dirty) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    if (!pending) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); void page.current?.flush() }
     window.addEventListener('beforeunload', warn)
-    setLeaveGuard(to => to.startsWith(`/app/assignments/${id}`) || ask({
-      title: 'Leave without saving?', body: 'Your draft has changes that are not saved yet. Leaving will lose them.', action: 'Leave without saving', cancel: 'Keep editing', danger: true,
+    setLeaveGuard(async to => to.startsWith(`/app/assignments/${id}`) || (await page.current?.flush()) || ask({
+      title: 'Leave without saving?', body: 'Your latest changes could not be saved. Leaving will lose them.', action: 'Leave without saving', cancel: 'Keep editing', danger: true,
     }))
     return () => { window.removeEventListener('beforeunload', warn); setLeaveGuard(null) }
-  }, [dirty, id])
+  }, [pending, id])
 
   if (error) return <div className="empty"><h1>This assignment did not open</h1><p>{error}</p><div className="actions"><Button tone="primary" onClick={() => void load()}>Try again</Button><Button onClick={() => void navigate('/app/assignments')}>All assignments</Button></div></div>
   if (!item) return <div className="loading" role="status">Opening the assignment</div>
 
-  const draft = item.draft_json ?? started
-  const polished = item.humanized_draft_json
   const requirements = item.analysis_requirements ?? []
   const go = (next: Step) => void navigate(`/app/assignments/${id}${next === 'brief' ? '' : `/${next}`}`, { animate: false })
 
@@ -118,14 +109,11 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
     if (draft && !(await ask({ title: 'Replace the current draft?', body: 'The new draft takes its place when it is ready. Your current text is kept as an earlier version.', action: 'Replace draft', cancel: 'Keep my draft', danger: true }))) return
     await run('draft', () => start(request, style))
   }
-  const write = () => {
-    setStarted({ title: item.title, author: '', sections: [{ heading: '', body: '', chart: null, image: null }], references: [] })
-    setRevision(value => value + 1)
-  }
-  const saveDraft = async (next: AssignmentDraft) => {
-    accept(await api<Assignment>(`/assignments/${id}/draft`, json('PUT', next), 60_000))
-    notify.done(polished ? 'Draft saved. Polish it again to update the polished version.' : 'Draft saved.')
-  }
+  const write = () => run('draft', async () => {
+    const next = await api<DraftDocument>(documentPath(id), json('PUT', { content: blankDocument(item.title), citation_style: style }))
+    setDraft(next)
+    setCopy(value => value + 1)
+  })
   const setStatus = async (status: AssignmentStatus) => {
     try { accept(await api<Assignment>(`/assignments/${id}/status`, json('PATCH', { status }))) } catch (failure) { notify.error(messageOf(failure)) }
   }
@@ -140,17 +128,16 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
     } catch (failure) { notify.error(messageOf(failure)) }
   }
 
-  const requestForm = (
-    <section className="margin-block">
-      <h2>{draft ? 'Write a new draft' : 'Draft from the brief'}</h2>
+  const requestFields = (
+    <>
       <label className="field"><span>Anything to focus on <small>optional</small></span>
         <textarea rows={3} maxLength={5000} value={request} onChange={event => setRequest(event.target.value)} />
       </label>
       <label className="field"><span>Reference style</span>
-        <select value={style} onChange={event => setStyle(event.target.value as CitationStyle)}><option value="apa">APA</option><option value="mla">MLA</option><option value="harvard">Harvard</option></select>
+        <select value={style} onChange={event => setStyle(event.target.value as CitationStyle)}>{STYLES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
       </label>
-      <Button tone={draft ? 'plain' : 'primary'} icon="pen" disabled={!!job} onClick={() => void generate()}>{draft ? 'Generate a new draft' : 'Generate draft'}</Button>
-    </section>
+      <Button tone={draft ? 'plain' : 'primary'} icon="pen" busy={job === 'draft'} disabled={!!job} onClick={() => void generate()}>{draft ? 'Write a new draft' : 'Generate draft'}</Button>
+    </>
   )
 
   return (
@@ -166,7 +153,7 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
           <select value={item.status} onChange={event => void setStatus(event.target.value as AssignmentStatus)}><option>Not started</option><option>In progress</option><option>Completed</option></select>
         </label>
       </div>
-      <Stepper id={id} step={step} done={{ brief: requirements.length > 0, draft: !!item.draft_json, polish: !!polished, 'hand-in': item.status === 'Completed' }} />
+      <Stepper id={id} step={step} done={{ brief: requirements.length > 0, draft: !!draft, 'hand-in': item.status === 'Completed' }} />
       </div>
 
       {step === 'brief' && (
@@ -202,45 +189,23 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
         {draftRun?.status === 'running' ? (
           <RunProgress run={draftRun} />
         ) : draft ? (
-          <div className="with-margin">
-            <DraftEditor key={revision} draft={draft} onSave={saveDraft} onDirty={setDirty} />
-            <aside className="margin">
-              {requirements.length > 0 && <Requirements key={requirements.join()} id={id} items={requirements} />}
-              {item.draft_json && <section className="margin-block"><h2>Next</h2><p>When the content is right, adjust the wording or go straight to handing in.</p><Button onClick={() => go('polish')}>Polish the wording</Button><Button tone="primary" onClick={() => go('hand-in')}>Hand in</Button></section>}
-              {requestForm}
-            </aside>
-          </div>
-        ) : (
+          <DraftPage key={copy} assignmentId={id} initial={draft} handle={page} onPending={setPending}
+            above={requirements.length > 0 && <Requirements key={requirements.join()} id={id} items={requirements} />}
+            below={<>
+              <details className="margin-block margin-fold"><summary>Start over with a new draft</summary>{requestFields}</details>
+              <section className="margin-block"><h2>Ready to hand in?</h2><p>Download it, make a Google Doc or send it to Classroom.</p><Button tone="primary" onClick={() => go('hand-in')}>Hand in</Button></section>
+            </>} />
+        ) : draft === null ? (
           <div className="two-ways">
-            {requestForm}
-            <section className="margin-block"><h2>Write it yourself</h2><p>Open a blank page with sections, images and a live word count.</p><Button icon="plus" disabled={!!job} onClick={write}>Start a blank draft</Button></section>
+            <section className="margin-block"><h2>Draft from the brief</h2>{requestFields}</section>
+            <section className="margin-block"><h2>Write it yourself</h2><p>Open a blank page with headings, tables, pictures, diagrams and citations.</p><Button icon="plus" disabled={!!job} onClick={() => void write()}>Start a blank draft</Button></section>
           </div>
-        )}
+        ) : <div className="loading" role="status">Opening the draft</div>}
       </div>
 
-      {step === 'polish' && (!item.draft_json ? (
-        <div className="empty"><h2>Save a draft first</h2><p>Polishing works on a saved draft. Write or generate one, then come back here.</p><Button tone="primary" onClick={() => go('draft')}>Go to the draft</Button></div>
-      ) : (
-        <div className="with-margin">
-          <div className="stack">
-            {job === 'polish' ? <WritingSheet title="Polishing the wording" detail="Your original draft is kept as it is." seconds={seconds} />
-              : polished ? (
-                <>
-                  {!polished.references.length && item.draft_json.references.length > 0 && <p className="warn"><Icon name="alert" />This version has no reference list. Your original draft keeps all {item.draft_json.references.length} references, so hand in the original if you need them.</p>}
-                  <Paper draft={polished} title={item.title} />
-                </>
-              ) : <div className="empty"><h2>No polished version yet</h2><p>Choose a tone and polish your saved draft. The result appears here next to your original, which stays unchanged.</p></div>}
-          </div>
-          <aside className="margin">
-            <PolishPanel assignmentId={id} again={!!polished} onBusy={busy => setJob(busy ? 'polish' : '')} onPolished={load} />
-            {polished && <section className="margin-block"><Button icon="copy" onClick={() => void navigator.clipboard.writeText(polished.sections.map(section => `${section.heading}\n\n${section.body}`).join('\n\n')).then(() => notify.done('Polished text copied.'), () => notify.error('The text could not be copied. Select it and copy it by hand.'))}>Copy text</Button><Button tone="primary" onClick={() => go('hand-in')}>Hand in</Button></section>}
-          </aside>
-        </div>
-      ))}
-
-      {step === 'hand-in' && (item.draft_json
-        ? <HandIn assignment={item} dirty={dirty} onCompleted={() => void setStatus('Completed')} />
-        : <div className="empty"><h2>Nothing to hand in yet</h2><p>Save a draft first. Then you can download it, keep it in Drive or turn it in.</p><Button tone="primary" onClick={() => go('draft')}>Go to the draft</Button></div>)}
+      {step === 'hand-in' && (draft
+        ? <HandIn assignment={item} save={async () => (await page.current?.flush()) ?? true} onCompleted={() => void setStatus('Completed')} />
+        : <div className="empty"><h2>Nothing to hand in yet</h2><p>Write a draft first. Then you can download it, keep it in Drive or turn it in.</p><Button tone="primary" onClick={() => go('draft')}>Go to the draft</Button></div>)}
 
       <DriveDialog assignmentId={id} open={driveOpen} onClose={() => setDriveOpen(false)} onAttached={accept} />
     </>

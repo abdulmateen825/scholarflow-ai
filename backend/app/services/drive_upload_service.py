@@ -50,12 +50,14 @@ async def upload_file_to_drive(
     content: bytes,
     mime_type: str,
     folder_name: str = "ScholarFlow AI",
+    convert_to: str = "",
 ) -> dict:
+    """Uploads a file. With convert_to, Drive turns it into one of Google's own formats."""
     headers = {"Authorization": f"Bearer {access_token}"}
     try:
         async with google_client() as client:
             folder_id = await _folder_id(client, headers, folder_name)
-            metadata = json.dumps({"name": filename, "parents": [folder_id]}, ensure_ascii=False)
+            metadata = json.dumps({"name": filename, "parents": [folder_id], **({"mimeType": convert_to} if convert_to else {})}, ensure_ascii=False)
             boundary = f"scholarflow-{uuid.uuid4().hex}"
             body = (
                 f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n"

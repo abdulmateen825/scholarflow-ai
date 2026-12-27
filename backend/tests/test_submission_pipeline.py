@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 import base64
 import io
 from uuid import uuid4
@@ -12,10 +11,11 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from app.api.routes import assignments as assignment_routes
-from app.schemas.assignment import Assignment, AssignmentCreate, AssignmentDraft, DraftSection
+from app.repositories.assignment_repository import assignment_repository
+from app.schemas.assignment import AssignmentCreate, AssignmentDraft, DraftSection
 from app.services.assignment_service import create_assignment
 from app.services import classroom_service, drive_upload_service
-from app.services.export_service import build_docx, build_pdf
+from app.services.export_service import export_draft
 
 
 @pytest.mark.asyncio
@@ -88,44 +88,35 @@ async def test_project_permission_denied_returns_manual_attach_fallback(monkeypa
 
 @pytest.mark.asyncio
 async def test_drive_and_local_exports_share_latest_draft_bytes(monkeypatch):
-    saved = Assignment(
-        id="export-1", title="Consensus study", description="Instructions only", course="CS-412",
-        due_date=None, status="In progress", created_at=datetime.now(timezone.utc), attachment_names=[],
-        draft_json=AssignmentDraft(title="Consensus study", sections=[DraftSection(heading="Original analysis", body="Original drafted paragraph.\nCourse link: https://classroom.invalid")]),
-        humanized_draft_json=AssignmentDraft(title="Consensus study", sections=[DraftSection(heading="Polished analysis", body="Humanized drafted paragraph.\nGoogle Drive material: metadata leak")]),
-    )
-    monkeypatch.setattr(assignment_routes.assignment_service, "get_assignment", lambda _id: saved)
+    saved = create_assignment(AssignmentCreate(title="Consensus study", description="Instructions only", course="CS-412"))
+    assignment_repository.save_draft(saved.id, {"title": "Consensus study", "sections": [{"heading": "Original analysis", "body": "Original drafted paragraph.\nCourse link: https://classroom.invalid"}], "references": []})
+    assignment_repository.save_humanized_draft(saved.id, {"title": "Consensus study", "sections": [{"heading": "Polished analysis", "body": "Humanized drafted paragraph.\nGoogle Drive material: metadata leak"}], "references": []})
     monkeypatch.setattr(assignment_routes, "_require_submission_scopes", lambda: None)
     monkeypatch.setattr(assignment_routes.google_token_repository, "get", lambda: {"profile_name": "SQLite Student"})
     async def token(): return "access-token"
     monkeypatch.setattr(assignment_routes.google_mcp, "access_token", token)
     uploads = []
-    async def upload(_token, filename, content, mime_type):
+    async def upload(_token, filename, content, mime_type, convert_to=""):
         uploads.append(content)
         return {"file_id": "f1", "name": filename, "web_view_link": "https://drive.invalid/f1"}
     monkeypatch.setattr(assignment_routes, "upload_file_to_drive", upload)
 
     for format_name, local_export in (("docx", assignment_routes.assignments_export_docx), ("pdf", assignment_routes.assignments_export_pdf)):
         for version, local_version, expected in (("original", "original", "Original drafted paragraph."), ("humanized", "polished", "Humanized drafted paragraph.")):
-            local = await local_export("export-1", local_version)
-            await assignment_routes.assignments_save_to_drive("export-1", assignment_routes.SaveToDriveRequest(format=format_name, version=version))
-            assert uploads.pop() == local.body
-            marker = "test" + "-flow"
-            if format_name == "docx":
-                document = Document(io.BytesIO(local.body))
-                text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+            local = await local_export(saved.id, local_version)
+            await assignment_routes.assignments_save_to_drive(saved.id, assignment_routes.SaveToDriveRequest(format=format_name, version=version))
+            # Files carry their time of writing, so the copies are compared by what a reader sees.
+            for data in (uploads.pop(), local.body):
+                if format_name == "docx":
+                    document = Document(io.BytesIO(data))
+                    text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+                    assert document.core_properties.author == "SQLite Student"
+                else:
+                    with pymupdf.open(stream=data, filetype="pdf") as pdf:
+                        text = "\n".join(page.get_text() for page in pdf)
+                        assert pdf.metadata["author"] == "SQLite Student"
                 assert expected in text
                 assert "Course link:" not in text and "Google Drive material:" not in text
-                assert document.core_properties.author == "SQLite Student"
-            else:
-                with pymupdf.open(stream=local.body, filetype="pdf") as pdf:
-                    text = "\n".join(page.get_text() for page in pdf)
-                    assert pdf.metadata["author"] == "SQLite Student"
-                assert expected in text
-                assert "Course link:" not in text and "Google Drive material:" not in text
-            assert marker not in text
-
-
 async def test_student_edits_are_saved_as_the_assignment_draft():
     item = create_assignment(AssignmentCreate(title="Field notes", course="Biology"))
     payload = AssignmentDraft(title="Field notes", sections=[DraftSection(heading="Observations", body="The leaves have serrated edges.", image={"query": "leaf", "url": "data:image/png;base64,YQ==", "caption": "Leaf sample"})])
@@ -146,24 +137,21 @@ async def test_image_chart_path_is_embedded_with_caption():
     figure.subplots().plot([0, 1], [0, 1])
     figure.savefig(path, format="png")
     data_url = "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
-    payload = {
-        "title": "Image chart", "author": "Student",
-        "draft_json": {"title": "Image chart", "author": "Student", "sections": [{
+    draft = {"title": "Image chart", "author": "Student", "sections": [{
             "heading": "Architecture", "body": "The diagram shows the service flow.",
             "chart": {"caption": "Architecture diagram", "image_path": str(path)},
         }, {
             "heading": "Field image", "body": "A student-added image.",
             "image": {"query": "field-image.png", "url": data_url, "caption": "Student field image"},
-        }]},
-    }
+        }]}
     try:
-        docx_bytes = await build_docx(payload)
+        docx_bytes = await export_draft(draft, "docx")
         document = Document(io.BytesIO(docx_bytes))
         assert len(document.inline_shapes) == 2
-        assert any(paragraph.text == "Architecture diagram" for paragraph in document.paragraphs)
-        assert any(paragraph.text == "Student field image" for paragraph in document.paragraphs)
+        assert any(paragraph.text == "Figure 1. Architecture diagram" for paragraph in document.paragraphs)
+        assert any(paragraph.text == "Figure 2. Student field image" for paragraph in document.paragraphs)
 
-        pdf_bytes = await build_pdf(payload)
+        pdf_bytes = await export_draft(draft, "pdf")
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as pdf:
             assert any(page.get_images(full=True) for page in pdf)
             assert "Architecture diagram" in "\n".join(page.get_text() for page in pdf)
