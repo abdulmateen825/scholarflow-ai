@@ -243,6 +243,10 @@ label:has(> input:focus-visible) > .tick { outline: 2px solid var(--ballpoint); 
 .margin details summary { min-height: 44px; padding: .6rem 0; font-weight: 700; color: var(--ballpoint); } .margin details .field { margin-top: .6rem; } .margin details .field > span { font-weight: 400; }
 .metrics { border-collapse: collapse; font-size: .9375rem; } .metrics caption { padding-bottom: .4rem; text-align: left; font-weight: 700; } .metrics th { font-weight: 400; text-align: left; } .metrics thead th { color: var(--pencil); } .metrics td, .metrics thead th + th { text-align: right; font-variant-numeric: tabular-nums; } .metrics tr > * { padding: .4rem 0 .4rem .5rem; border-bottom: 1px solid var(--rule); } .metrics tr > :first-child { padding-left: 0; } .metrics td:last-child { font-weight: 700; }
 
+/* Diagrams */
+.diagram { display: flex; justify-content: center; overflow-x: auto; } .diagram svg { max-width: 100%; height: auto; max-height: 40rem; } .diagram-wait { padding: 2rem 1rem; text-align: center; color: var(--pencil); }
+.diagram-error { padding: .85rem 1rem; border: 1px solid var(--pencil); border-radius: var(--radius); background: var(--tint); } .diagram-error p { display: flex; gap: .5rem; align-items: center; margin: 0; } .diagram-error pre { margin-top: .5rem; font-size: .875rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Hand in */
 .hand-in { display: grid; grid-template-columns: 17rem minmax(0, 1fr); gap: var(--gap); align-items: start; }
 .filing { display: grid; justify-items: start; gap: 1rem; transition: background-color .3s, color .3s; } .filing > .icon { color: var(--ballpoint); } .filing > .tick { width: 3rem; height: 3rem; border-width: 2.5px; border-radius: var(--radius); } .filing > .tick svg { width: 48px; height: 48px; margin: -9px -9px -3px 0; }
