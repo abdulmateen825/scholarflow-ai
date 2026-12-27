@@ -4,8 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Button, Icon } from '../components/ui'
 import { api, json, messageOf } from '../lib/api'
 import { ask, notify } from '../lib/feedback'
-
-type Note = { id: string; content: string; category: string; updated_at: string }
+import type { Note } from '../lib/types'
 
 export function Notes() {
   const [notes, setNotes] = useState<Note[] | null>(null)
@@ -53,7 +52,7 @@ export function Notes() {
         <h1>Notes</h1>
         <p>Keep lecture points, feedback and reminders here. Notes are for your own reference and are not added to drafts.</p>
       </div></div>
-      <form className="note-form" onSubmit={save}>
+      <form className="card note-form" onSubmit={save}>
         <label className="field"><span>Note</span>
           <textarea required rows={3} maxLength={10000} value={content} onChange={event => setContent(event.target.value)} />
         </label>
@@ -78,7 +77,7 @@ export function Notes() {
             <ul className="note-grid">
               <AnimatePresence mode="popLayout" initial={false}>
                 {visible.map(note => (
-                  <motion.li key={note.id} layout initial={{ opacity: 0, y: -22, rotate: -1.5 }} animate={{ opacity: 1, y: 0, rotate: 0 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ type: 'spring', stiffness: 380, damping: 34 }}>
+                  <motion.li key={note.id} layout initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.94 }} transition={{ type: 'spring', stiffness: 380, damping: 34 }}>
                     <header><b>{note.category}</b><button type="button" className="icon-btn" aria-label="Delete note" onClick={() => void remove(note)}><Icon name="trash" size={16} /></button></header>
                     <p>{note.content}</p>
                     <small>{new Date(note.updated_at).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' })}</small>

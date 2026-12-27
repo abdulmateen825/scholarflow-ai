@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { AnimatePresence, LayoutGroup } from 'motion/react'
 import { AssignmentRow } from '../components/AssignmentRow'
+import { TermRuler } from '../components/TermRuler'
 import { Button, Icon } from '../components/ui'
 import { daysUntil } from '../lib/dates'
 import { navigate } from '../lib/router'
+import { useToday } from '../lib/today'
 import type { Assignment } from '../lib/types'
 import { useWorkspace } from '../lib/workspace'
 
@@ -18,6 +20,7 @@ function groupOf(item: Assignment): (typeof GROUPS)[number] {
 
 export function Assignments() {
   const { assignments, loading, loadError, refresh } = useWorkspace()
+  useToday()
   const [query, setQuery] = useState('')
   const [course, setCourse] = useState('')
   const [status, setStatus] = useState('')
@@ -44,7 +47,7 @@ export function Assignments() {
         : loadError ? (
           <div className="empty"><h2>Your assignments did not load</h2><p>{loadError}</p><Button onClick={() => void refresh()}>Try again</Button></div>
         ) : !assignments.length ? (
-          <div className="empty"><h2>No assignments yet</h2><p>Use Sync Classroom above to import your coursework, or add one by hand.</p></div>
+          <div className="empty"><h2>No assignments yet</h2><p>Use Sync Classroom to import your coursework, or add one by hand.</p></div>
         ) : (
           <>
             <div className="filters" role="search">
@@ -65,18 +68,19 @@ export function Assignments() {
               {filtered && <Button tone="quiet" onClick={clear}>Clear filters</Button>}
             </div>
             {!matches.length && <div className="empty"><h2>No assignments match</h2><p>Try a different search, or clear the filters to see all {assignments.length}.</p><Button onClick={clear}>Clear filters</Button></div>}
-            <LayoutGroup>
+            <div className="stack"><LayoutGroup>
+              {course && <TermRuler key={course} items={assignments.filter(item => item.course === course)} />}
               {GROUPS.map(group => {
                 const items = matches.filter(item => groupOf(item) === group)
                 if (!items.length) return null
                 return (
-                  <section key={group} className={group === 'Overdue' ? 'late' : ''}>
-                    <h2>{group} <span className="count">{items.length}</span></h2>
+                  <section key={group} className={`card group ${group === 'Overdue' ? 'late' : ''}`}>
+                    <h2>{group === 'Overdue' && <Icon name="alert" />}{group} <span className="count">{items.length}</span></h2>
                     <ul className="rows"><AnimatePresence initial={false} mode="popLayout">{items.map(item => <AssignmentRow key={item.id} item={item} />)}</AnimatePresence></ul>
                   </section>
                 )
               })}
-            </LayoutGroup>
+            </LayoutGroup></div>
           </>
         )}
     </>

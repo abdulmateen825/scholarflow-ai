@@ -1,22 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { api, download, json, messageOf } from '../lib/api'
 import { dueLabel } from '../lib/dates'
 import { notify } from '../lib/feedback'
 import type { Assignment, DraftVersion, FileFormat } from '../lib/types'
-import { Button, Icon, Modal, Segmented, Tick } from './ui'
+import { Button, DueMark, Icon, Modal, Segmented, Tick } from './ui'
 
 type Result = { status: string; drive_web_link: string; classroom_link?: string }
 
-/** The page slides into the folder and the tick is drawn once Classroom confirms. */
-function Folder({ filed }: { filed: boolean }) {
-  return (
-    <div className="folder" aria-hidden="true">
-      <span className="folder-back" />
-      <motion.span className="folder-page" initial={false} animate={{ y: filed ? 34 : -34 }} transition={{ type: 'spring', stiffness: 120, damping: 17, delay: filed ? 0.15 : 0 }}><i /><i /><i /><i /></motion.span>
-      <span className="folder-front"><Tick on={filed} delay={0.75} /></span>
-    </div>
-  )
+/** Draws its tick once Classroom confirms. */
+function HandedTick() {
+  const [on, setOn] = useState(false)
+  useEffect(() => { const frame = requestAnimationFrame(() => setOn(true)); return () => cancelAnimationFrame(frame) }, [])
+  return <Tick on={on} delay={0.2} />
 }
 
 type Props = { assignment: Assignment; dirty: boolean; onCompleted: () => void }
@@ -59,8 +55,13 @@ export function HandIn({ assignment, dirty, onCompleted }: Props) {
 
   return (
     <div className="hand-in">
-      <Folder filed={filed} />
-      <div className="hand-in-main">
+      <aside className={`card filing ${filed ? 'is-filed' : ''}`} aria-label="Hand-in status">
+        {filed ? <HandedTick /> : <Icon name="file" size={34} />}
+        <b>{filed ? 'Handed in' : 'Not handed in yet'}</b>
+        <span>{versionName}, {format === 'docx' ? 'Word' : 'PDF'}</span>
+        <DueMark item={assignment} />
+      </aside>
+      <div className="card hand-in-main">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={result?.status ?? 'ready'} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} role="status">
             {filed ? <><h2>Handed in</h2><p>Google Classroom has your work. You can still open it there or save another copy below.</p></>

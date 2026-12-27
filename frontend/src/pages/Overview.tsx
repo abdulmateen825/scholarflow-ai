@@ -1,61 +1,67 @@
-import { motion } from 'motion/react'
-import { AssignmentRow } from '../components/AssignmentRow'
+import type { ReactNode } from 'react'
+import { TermRuler } from '../components/TermRuler'
 import { Button, Icon } from '../components/ui'
-import { addDays, daysUntil, dueLabel, longDate, startOfToday } from '../lib/dates'
-import { assignmentLink, navigate } from '../lib/router'
+import { daysUntil, longDate } from '../lib/dates'
+import { assignmentLink, linkTo, navigate } from '../lib/router'
+import { useToday } from '../lib/today'
 import type { Assignment } from '../lib/types'
 import { useWorkspace } from '../lib/workspace'
 
-const SPAN = 14
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+const STATUS_ICON = { 'Not started': 'circle', 'In progress': 'pen', Completed: 'check' } as const
+const SHOWN = 6
 
-function headline(overdue: Assignment[], upcoming: Assignment[]) {
-  if (overdue.length === 1) return `${overdue[0].title} is overdue`
-  if (overdue.length) return `${overdue.length} assignments are overdue`
-  if (upcoming.length) return `${upcoming[0].title} is ${dueLabel(upcoming[0].due_date).toLowerCase()}`
-  return 'Nothing is due in the next two weeks'
+function dueWords(iso: string) {
+  const left = daysUntil(iso)
+  const day = longDate(iso)
+  if (left < 0) return <>Due {day}, <span className="late-words">now {-left} {left === -1 ? 'day' : 'days'} late</span></>
+  if (left === 0) return <>Due today, {day}</>
+  return <>Due {left === 1 ? 'tomorrow' : `in ${left} days`}, {day}</>
 }
 
-/** Each bar is the time left: it starts today and ends on the due date. */
-function Runway({ items }: { items: Assignment[] }) {
-  const today = startOfToday()
-  const days = Array.from({ length: SPAN + 1 }, (_, index) => addDays(today, index))
+function HandInNext({ item, open }: { item?: Assignment; open: number }) {
+  if (!item) {
+    return (
+      <section className="card hand-next">
+        <h1>Hand in next</h1>
+        <h2>{open ? 'Nothing has a due date' : 'Everything is finished'}</h2>
+        <p>{open ? 'Pick any assignment from the list below.' : 'Sync Classroom to look for new work, or add an assignment yourself.'}</p>
+        <Button tone="primary" onClick={() => void navigate(open ? '/app/assignments' : '/app/assignments/new')}>{open ? 'See assignments' : 'New assignment'}</Button>
+      </section>
+    )
+  }
   return (
-    <section className="runway" aria-labelledby="runway-title">
-      <h2 id="runway-title">Time left, next two weeks</h2>
-      <div className="runway-grid">
-        <div className="runway-days" aria-hidden="true">
-          {days.map((day, index) => (
-            <span key={index} className={day.getDay() % 6 === 0 ? 'is-weekend' : ''}>
-              <small>{index === 0 && <span className="long">Today</span>}<span className={index === 0 ? 'short' : ''}>{day.toLocaleDateString('en', { weekday: 'short' }).slice(0, 2)}</span></small>
-              {day.getDate()}
-            </span>
-          ))}
-        </div>
+    <section className="card hand-next">
+      <h1>Hand in next</h1>
+      <h2><span>{item.title}</span></h2>
+      <p>{dueWords(item.due_date!)}</p>
+      <Button tone="primary" onClick={() => void navigate(`/app/assignments/${item.id}`)}>Open assignment</Button>
+    </section>
+  )
+}
+
+function PlainList({ title, items, empty }: { title: string; items: Assignment[]; empty: ReactNode }) {
+  return (
+    <section className="card plain">
+      <h2>{title}</h2>
+      {!items.length ? <p>{empty}</p> : (
         <ul>
-          {items.map((item, index) => {
-            const left = daysUntil(item.due_date!)
-            return (
-              <li key={item.id}>
-                <a {...assignmentLink(item.id)} title={`${item.title}, due ${longDate(item.due_date!)}`}>
-                  <span className="runway-label"><strong>{item.title}</strong><small>{dueLabel(item.due_date)}</small></span>
-                  <span className="runway-track" aria-hidden="true">
-                    <motion.span className="runway-bar" style={{ width: `${((left + 0.5) / (SPAN + 1)) * 100}%` }}
-                      initial={{ scaleX: 0 }} animate={{ scaleX: 1 }}
-                      transition={{ duration: 0.7, delay: 0.08 * index, ease: [0.2, 0.8, 0.2, 1] }} />
-                  </span>
-                </a>
-              </li>
-            )
-          })}
+          {items.slice(0, SHOWN).map(item => (
+            <li key={item.id}><a {...assignmentLink(item.id)}>
+              <strong>{item.title}</strong>
+              <span>{item.course || 'No course'}</span>
+              <span className="state"><Icon name={STATUS_ICON[item.status]} size={16} />{item.status}</span>
+            </a></li>
+          ))}
         </ul>
-      </div>
+      )}
+      {items.length > SHOWN && <a className="plain-more" {...linkTo('/app/assignments')}>See all {items.length} in Assignments</a>}
     </section>
   )
 }
 
 export function Overview() {
   const { assignments, loading, loadError, refresh, sync, syncing } = useWorkspace()
+  useToday()
   if (loading) return <div className="loading" role="status">Loading your assignments</div>
   if (loadError) {
     return (
@@ -68,48 +74,31 @@ export function Overview() {
   }
   if (!assignments.length) {
     return (
-      <div className="empty">
-        <h1>Add your first assignment</h1>
-        <p>Import your coursework from Google Classroom, or type in a brief and attach the files that came with it.</p>
-        <div className="actions">
-          <Button tone="primary" icon="sync" busy={syncing} onClick={() => void sync()}>Sync Classroom</Button>
-          <Button icon="plus" onClick={() => void navigate('/app/assignments/new')}>New assignment</Button>
-        </div>
+      <div className="stack">
+        <section className="card hand-next">
+          <h1>Hand in next</h1>
+          <h2>No assignments yet</h2>
+          <p>Import your coursework from Google Classroom, or add an assignment yourself.</p>
+          <div className="actions">
+            <Button tone="primary" icon="sync" busy={syncing} onClick={() => void sync()}>Sync Classroom</Button>
+            <Button icon="plus" onClick={() => void navigate('/app/assignments/new')}>New assignment</Button>
+          </div>
+        </section>
+        <TermRuler items={assignments} />
       </div>
     )
   }
 
   const open = assignments.filter(item => item.status !== 'Completed')
   const dated = open.filter(item => item.due_date).sort((a, b) => a.due_date!.localeCompare(b.due_date!))
-  const overdue = dated.filter(item => daysUntil(item.due_date!) < 0)
-  const upcoming = dated.filter(item => { const left = daysUntil(item.due_date!); return left >= 0 && left <= SPAN })
-  const shown = new Set([...overdue, ...upcoming.slice(0, 8)].map(item => item.id))
-  const rest = open.filter(item => !shown.has(item.id)).slice(0, 5)
-  const working = open.filter(item => item.status === 'In progress').length
-  const done = assignments.length - open.length
-
+  const add = <a className="text-link" {...linkTo('/app/assignments/new')}>add an assignment</a>
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>{headline(overdue, upcoming)}</h1>
-          <p>{plural(open.length, 'open assignment')}, {working} in progress and {done} completed.</p>
-        </div>
-        <Button tone="primary" icon="plus" onClick={() => void navigate('/app/assignments/new')}>New assignment</Button>
-      </div>
-      {overdue.length > 0 && (
-        <section className="late" aria-labelledby="late-title">
-          <h2 id="late-title"><Icon name="alert" /> Overdue</h2>
-          <ul className="rows">{overdue.map(item => <AssignmentRow key={item.id} item={item} />)}</ul>
-        </section>
-      )}
-      {upcoming.length > 0 && <Runway items={upcoming.slice(0, 8)} />}
-      {rest.length > 0 && (
-        <section>
-          <h2>Also open</h2>
-          <ul className="rows">{rest.map(item => <AssignmentRow key={item.id} item={item} />)}</ul>
-        </section>
-      )}
-    </>
+    <div className="stack">
+      <HandInNext item={dated[0]} open={open.length} />
+      <TermRuler items={assignments} />
+      <PlainList title="Overdue" items={dated.filter(item => daysUntil(item.due_date!) < 0)} empty="Nothing is late. Start on the next one coming up." />
+      <PlainList title="Coming up" items={dated.filter(item => daysUntil(item.due_date!) >= 0)} empty={<>Nothing is due ahead. Sync Classroom to check for new work, or {add}.</>} />
+      <PlainList title="No due date" items={open.filter(item => !item.due_date)} empty={<>Everything has a date. If you get a task without one, {add} and it will wait here.</>} />
+    </div>
   )
 }

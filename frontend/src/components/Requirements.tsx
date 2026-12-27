@@ -29,7 +29,7 @@ export function Requirements({ id, items, summary }: { id: string; items: string
           const on = checked.includes(item)
           return (
             <motion.li key={item} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: Math.min(index, 8) * 0.05, duration: 0.28 }}>
-              <label className={on ? 'is-on' : ''}><input type="checkbox" checked={on} onChange={() => toggle(item)} /><Tick on={on} /><span><span>{item}</span></span></label>
+              <label className={on ? 'is-on' : ''}><input type="checkbox" checked={on} onChange={() => toggle(item)} /><Tick on={on} /><span>{item}</span></label>
             </motion.li>
           )
         })}

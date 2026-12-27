@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
+import { daysUntil, dueLabel } from '../lib/dates'
 import { dismissToast, useQuestion, useToasts } from '../lib/feedback'
-import type { AssignmentStatus } from '../lib/types'
+import type { Assignment, AssignmentStatus } from '../lib/types'
 
 const PATHS = {
   plus: 'M12 5v14M5 12h14',
@@ -20,6 +21,10 @@ const PATHS = {
   alert: 'M12 8v5M12 16.5h.01M12 3l9.5 17h-19z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   replay: 'M5 5v5h5M5.5 14a7 7 0 1 0 1-7L5 10',
+  grid: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.300l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1-1',
+  clock: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM12 8v4.500l3 1.500',
+  circle: 'M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z',
   external: 'M13 5h6v6M19 5l-9 9M17 14v5H5V7h5',
 } as const
 
@@ -38,12 +43,12 @@ export function Logo() {
   return (
     <span className="logo">
       <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
-        <path d="M1 3a2 2 0 0 1 2-2h14l8 8v18a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z" fill="#2f6b57" />
-        <path d="M17 1l8 8h-8z" fill="#a9c7bb" />
-        <path d="M6 13h11v4H6z" fill="#f1dc7e" />
-        <path d="M6 21.5h13" stroke="#dce8e2" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M1 3a2 2 0 0 1 2-2h14l8 8v18a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z" className="logo-sheet" />
+        <path d="M17 1l8 8h-8z" className="logo-fold" />
+        <path d="M6 13h11v4H6z" className="logo-mark" />
+        <path d="M6 21.5h13" className="logo-line" strokeWidth="1.8" strokeLinecap="round" />
       </svg>
-      ScholarFlow
+      <span className="logo-name">ScholarFlow</span>
     </span>
   )
 }
@@ -76,18 +81,26 @@ export function Tick({ on, delay = 0 }: { on: boolean; delay?: number }) {
   )
 }
 
+export type ChipTone = 'neutral' | 'active' | 'success' | 'warning' | 'danger'
+
+export function Chip({ tone, icon, children }: { tone: ChipTone; icon: IconName; children: ReactNode }) {
+  return <span className={`chip chip-${tone}`}><Icon name={icon} size={15} />{children}</span>
+}
+
 export function StatusMark({ status }: { status: AssignmentStatus }) {
-  const key = status === 'Completed' ? 'done' : status === 'In progress' ? 'half' : 'none'
-  return (
-    <span className="status">
-      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className={`status-${key}`}>
-        <circle cx="7" cy="7" r="5.5" fill={key === 'done' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" />
-        {key === 'half' && <path d="M7 1.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />}
-        {key === 'done' && <path d="M4.4 7.2l1.9 1.9 3.4-4" fill="none" stroke="#fafcfb" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />}
-      </svg>
-      {status}
-    </span>
-  )
+  if (status === 'Completed') return <Chip tone="success" icon="check">{status}</Chip>
+  if (status === 'In progress') return <Chip tone="active" icon="pen">{status}</Chip>
+  return <Chip tone="neutral" icon="circle">{status}</Chip>
+}
+
+/** The due date, raised to a chip once it is close or has passed. */
+export function DueMark({ item }: { item: Pick<Assignment, 'status' | 'due_date'> }) {
+  if (item.status === 'Completed' && item.due_date) return <>Finished</>
+  const label = dueLabel(item.due_date)
+  const left = item.due_date ? daysUntil(item.due_date) : Infinity
+  if (left < 0) return <Chip tone="danger" icon="alert">{label}</Chip>
+  if (left <= 1) return <Chip tone="warning" icon="clock">{label}</Chip>
+  return <>{label}</>
 }
 
 type SegmentedProps<T extends string> = {
@@ -174,7 +187,7 @@ export function FeedbackHost() {
 export function WritingSheet({ title, detail, seconds }: { title: string; detail: string; seconds: number }) {
   const lines = [62, 96, 91, 98, 70, 0, 48, 94, 97, 83]
   return (
-    <div className="writing" role="status">
+    <div className="card writing" role="status">
       <div className="writing-page" aria-hidden="true">
         {lines.map((width, index) => (
           <span key={index} style={{ width: `${width}%`, animationDelay: `${index * 0.42}s` }} className={index === 0 || index === 6 ? 'is-heading' : ''} />

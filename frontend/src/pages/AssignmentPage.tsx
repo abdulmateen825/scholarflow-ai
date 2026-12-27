@@ -7,9 +7,8 @@ import { HandIn } from '../components/HandIn'
 import { Paper } from '../components/Paper'
 import { PolishPanel } from '../components/PolishPanel'
 import { Requirements } from '../components/Requirements'
-import { Button, Icon, WritingSheet } from '../components/ui'
+import { Button, DueMark, Icon, WritingSheet } from '../components/ui'
 import { api, filesBody, json, messageOf } from '../lib/api'
-import { dueLabel } from '../lib/dates'
 import { ask, notify } from '../lib/feedback'
 import { linkTo, navigate, setLeaveGuard } from '../lib/router'
 import type { Assignment, AssignmentDraft, AssignmentStatus } from '../lib/types'
@@ -154,32 +153,34 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
   return (
     <>
       <a className="back" {...linkTo('/app/assignments')}><Icon name="back" /> Assignments</a>
-      <div className="page-head assignment-head">
+      <div className="card assignment-head">
+      <div className="page-head">
         <div>
           <h1 style={{ viewTransitionName: 'assignment-title' }}>{item.title}</h1>
-          <p>{item.course ? `${item.course}. ` : ''}{dueLabel(item.due_date)}.</p>
+          <p>{item.course && <span>{item.course}</span>}<DueMark item={item} /></p>
         </div>
         <label className="status-select"><span>Status</span>
           <select value={item.status} onChange={event => void setStatus(event.target.value as AssignmentStatus)}><option>Not started</option><option>In progress</option><option>Completed</option></select>
         </label>
       </div>
       <Stepper id={id} step={step} done={{ brief: requirements.length > 0, draft: !!item.draft_json, polish: !!polished, 'hand-in': item.status === 'Completed' }} />
+      </div>
 
       {step === 'brief' && (
         <div className="with-margin">
-          <div>
-            <section className="brief">
+          <div className="stack">
+            <section className="card brief">
               <h2>Instructions</h2>
               {item.description ? <div className="brief-text">{item.description}</div> : <p>This assignment has no written instructions. Attach the brief as a file so requirements can be read from it.</p>}
               {item.classroom_link && <p><a className="text-link" href={item.classroom_link} target="_blank" rel="noreferrer">Open in Classroom <Icon name="external" size={16} /></a></p>}
             </section>
-            <section>
+            <section className="card">
               <h2>Files</h2>
               {item.attachment_names.length > 0 && <ul className="files">{item.attachment_names.map((name, index) => <li key={`${name}-${index}`}><Icon name="file" /><Attachment name={name} /></li>)}</ul>}
               <FileDrop busy={job === 'upload'} onFiles={files => void upload(files)} />
               <Button tone="quiet" icon="search" onClick={() => setDriveOpen(true)}>Attach from Google Drive</Button>
             </section>
-            <section className="danger-zone"><Button tone="quiet" icon="trash" onClick={() => void remove()}>Delete assignment</Button></section>
+            <section className="card danger-zone"><Button tone="quiet" icon="trash" onClick={() => void remove()}>Delete assignment</Button></section>
           </div>
           <aside className="margin">
             {requirements.length > 0 && <Requirements key={requirements.join()} id={id} items={requirements} summary={item.analysis_summary} />}
@@ -217,7 +218,7 @@ export function AssignmentPage({ id, step }: { id: string; step: Step }) {
         <div className="empty"><h2>Save a draft first</h2><p>Polishing works on a saved draft. Write or generate one, then come back here.</p><Button tone="primary" onClick={() => go('draft')}>Go to the draft</Button></div>
       ) : (
         <div className="with-margin">
-          <div>
+          <div className="stack">
             {job === 'polish' ? <WritingSheet title="Polishing the wording" detail="Your original draft is kept as it is." seconds={seconds} />
               : polished ? (
                 <>

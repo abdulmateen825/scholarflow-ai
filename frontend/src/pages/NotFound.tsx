@@ -8,7 +8,7 @@ export function NotFound({ inside = false }: { inside?: boolean }) {
     <div className="empty">
       <h1>This page does not exist</h1>
       <p>The address may be mistyped, or the page may have moved.</p>
-      <Button tone="primary" onClick={() => void navigate(home)}>{inside ? 'Go to overview' : 'Go to the home page'}</Button>
+      <Button tone="primary" onClick={() => void navigate(home)}>{inside ? 'Go to dashboard' : 'Go to the home page'}</Button>
     </div>
   )
   if (inside) return body

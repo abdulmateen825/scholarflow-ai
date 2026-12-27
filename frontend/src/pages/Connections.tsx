@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Icon } from '../components/ui'
+import { Button, Chip } from '../components/ui'
 import { api, messageOf } from '../lib/api'
 import { ask, notify } from '../lib/feedback'
 import { beginGoogleSignIn, PERMISSIONS } from '../lib/google'
@@ -54,7 +54,7 @@ export function Connections() {
         <p>What ScholarFlow can reach, and what each part is used for.</p>
       </div></div>
       <div className="connections">
-        <section aria-labelledby="google-title">
+        <section className="card" aria-labelledby="google-title">
           <h2 id="google-title">Google account</h2>
           <p>Signed in as <b>{account.profile_name || 'your Google account'}</b>.</p>
           {account.auth_mode === 'env_token'
@@ -63,7 +63,7 @@ export function Connections() {
               <ul className="checks">
                 {PERMISSIONS.map(permission => {
                   const granted = scopes.has(permission.scope)
-                  return <li key={permission.scope} className={granted ? 'is-on' : ''}><Icon name={granted ? 'check' : 'close'} /><span><b>{permission.name}</b><small>{granted ? permission.why : 'Not allowed yet. Reconnect to allow it.'}</small></span></li>
+                  return <li key={permission.scope}><span><b>{permission.name}</b><small>{granted ? permission.why : 'Reconnect to allow it.'}</small></span><Chip tone={granted ? 'success' : 'warning'} icon={granted ? 'check' : 'alert'}>{granted ? 'Allowed' : 'Not allowed'}</Chip></li>
                 })}
               </ul>
             )}
@@ -73,11 +73,11 @@ export function Connections() {
             <Button tone="quiet" onClick={() => void disconnect()}>Disconnect</Button>
           </div>
         </section>
-        <section aria-labelledby="services-title">
+        <section className="card" aria-labelledby="services-title">
           <h2 id="services-title">Services</h2>
-          {error ? <><p>{error}</p><Button onClick={() => void load()}>Try again</Button></>
-            : !services ? <p role="status">Checking each service</p>
-            : <ul className="checks">{describe(services).map(item => <li key={item.name} className={item.on ? 'is-on' : ''}><Icon name={item.on ? 'check' : 'close'} /><span><b>{item.name}</b><small>{item.on ? item.yes : item.no}</small></span></li>)}</ul>}
+          {error ? <><p>{error}</p><Button className="mt" onClick={() => void load()}>Try again</Button></>
+            : !services ? <div className="loading" role="status">Checking each service</div>
+            : <ul className="checks">{describe(services).map(item => <li key={item.name}><span><b>{item.name}</b><small>{item.on ? item.yes : item.no}</small></span><Chip tone={item.on ? 'success' : 'neutral'} icon={item.on ? 'check' : 'close'}>{item.on ? 'On' : 'Off'}</Chip></li>)}</ul>}
         </section>
       </div>
     </>

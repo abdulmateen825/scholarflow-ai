@@ -4,14 +4,13 @@ import { AnimatePresence, motion } from 'motion/react'
 import { FileDrop } from '../components/FileDrop'
 import { Button, Icon } from '../components/ui'
 import { api, filesBody, json, messageOf } from '../lib/api'
-import { longDate } from '../lib/dates'
 import { notify } from '../lib/feedback'
 import { linkTo, navigate } from '../lib/router'
 import type { Assignment } from '../lib/types'
 import { useWorkspace } from '../lib/workspace'
 
 export function NewAssignment() {
-  const { account, assignments, put } = useWorkspace()
+  const { assignments, put } = useWorkspace()
   const [form, setForm] = useState({ title: '', course: '', due_date: '', description: '' })
   const [files, setFiles] = useState<File[]>([])
   const [saving, setSaving] = useState(false)
@@ -43,7 +42,7 @@ export function NewAssignment() {
     <>
       <a className="back" {...linkTo('/app/assignments')}><Icon name="back" /> Assignments</a>
       <div className="create">
-        <form onSubmit={save}>
+        <form className="card" onSubmit={save}>
           <h1>New assignment</h1>
           <label className="field"><span>Title</span>
             <input required maxLength={200} value={form.title} onChange={set('title')} />
@@ -79,15 +78,6 @@ export function NewAssignment() {
             <Button onClick={() => void navigate('/app/assignments')}>Cancel</Button>
           </div>
         </form>
-        <aside className="cover-wrap" aria-hidden="true">
-          <motion.div className="cover" initial={{ rotate: 0, y: 24, opacity: 0 }} animate={{ rotate: 1.2, y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 160, damping: 20 }}>
-            <p>{form.course || <i style={{ width: '46%' }} />}</p>
-            <div className="cover-title">{form.title || <><i style={{ width: '90%' }} /><i style={{ width: '64%' }} /></>}</div>
-            <p>{account.profile_name || <i style={{ width: '34%' }} />}</p>
-            <p>{form.due_date ? `Due ${longDate(form.due_date)}` : <i style={{ width: '40%' }} />}</p>
-            {files.length > 0 && <motion.span key={files.length} className="cover-clip" initial={{ y: -14 }} animate={{ y: 0 }}>{files.length} {files.length === 1 ? 'file' : 'files'}</motion.span>}
-          </motion.div>
-        </aside>
       </div>
     </>
   )

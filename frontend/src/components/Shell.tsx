@@ -1,44 +1,37 @@
 import type { ReactNode } from 'react'
-import { motion } from 'motion/react'
 import { linkTo } from '../lib/router'
 import { useWorkspace } from '../lib/workspace'
-import { Button, Logo } from './ui'
+import { Icon, Logo } from './ui'
+import type { IconName } from './ui'
 
-const TABS = [
-  { to: '/app', label: 'Overview' },
-  { to: '/app/assignments', label: 'Assignments' },
-  { to: '/app/notes', label: 'Notes' },
-  { to: '/app/connections', label: 'Connections' },
+const PLACES: { to: string; label: string; icon: IconName }[] = [
+  { to: '/app', label: 'Dashboard', icon: 'grid' },
+  { to: '/app/assignments', label: 'Assignments', icon: 'file' },
+  { to: '/app/notes', label: 'Notes', icon: 'pen' },
+  { to: '/app/connections', label: 'Connections', icon: 'link' },
 ]
 
+/** The ballpoint side rail, which becomes a bottom bar on phones. */
 export function Shell({ path, children }: { path: string; children: ReactNode }) {
   const { account, syncing, sync } = useWorkspace()
-  const active = TABS.findLast(tab => path === tab.to || path.startsWith(`${tab.to}/`))?.to
+  const active = PLACES.findLast(place => path === place.to || path.startsWith(`${place.to}/`))?.to
   const name = account.profile_name || 'Google account'
   return (
     <div className="desk">
       <a className="skip" href="#sheet">Skip to content</a>
-      <header className="desk-top">
-        <a className="logo-link" {...linkTo('/app')} aria-label="ScholarFlow overview"><Logo /></a>
-        <div className="desk-tools">
-          <Button tone="quiet" icon="sync" busy={syncing} aria-label="Sync Classroom" onClick={() => void sync()}>
-            {syncing ? 'Syncing' : <span>Sync<span className="long"> Classroom</span></span>}
-          </Button>
-          <a className="account" {...linkTo('/app/connections')} title={`Signed in as ${name}`}>
-            <span aria-hidden="true">{name[0].toUpperCase()}</span>
-            <b>{name}</b>
-          </a>
-        </div>
+      <header className="rail">
+        <a className="logo-link" {...linkTo('/app')} aria-label="ScholarFlow dashboard"><Logo /></a>
+        <nav aria-label="Workspace">
+          {PLACES.map(place => (
+            <a key={place.to} {...linkTo(place.to)} aria-current={place.to === active ? 'page' : undefined}><Icon name={place.icon} size={20} />{place.label}</a>
+          ))}
+          <button type="button" disabled={syncing} aria-busy={syncing || undefined} title="Sync Classroom" onClick={() => void sync()}>
+            {syncing ? <span className="spinner" aria-hidden="true" /> : <Icon name="sync" size={20} />}{syncing ? 'Syncing' : <span>Sync<span className="sr-only"> Classroom</span></span>}
+          </button>
+        </nav>
+        <a className="account" {...linkTo('/app/connections')} title={`Signed in as ${name}`}><span aria-hidden="true">{name[0].toUpperCase()}</span><b>{name}</b></a>
       </header>
-      <nav className="tabs" aria-label="Workspace">
-        {TABS.map(tab => (
-          <a key={tab.to} {...linkTo(tab.to)} aria-current={active === tab.to ? 'page' : undefined}>
-            {active === tab.to && <motion.span className="tab-paper" layoutId="tab" transition={{ type: 'spring', stiffness: 480, damping: 40 }} />}
-            <span>{tab.label}</span>
-          </a>
-        ))}
-      </nav>
-      <main id="sheet" className="sheet" tabIndex={-1}>{children}</main>
+      <main id="sheet" className="desk-page" tabIndex={-1}>{children}</main>
     </div>
   )
 }
